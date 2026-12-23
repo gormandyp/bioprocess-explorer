@@ -30,6 +30,17 @@ Goal: a polished public site where a student clicks through an antibody plant an
 
 Next for this page: fed-batch feeding, a DO controller, lactate, and k<sub>L</sub>a from stirring and gas flow (van't Riet correlation, checking its valid range first).
 
+## Guided course (`learn.html`)
+
+- [x] 14 lessons over steps 1 and 3, each with a predict-first prompt, a short read and a live widget
+- [x] Practice loop: each idea right twice in a row to clear; misses return with new numbers
+- [x] Test me: scored runs over a lesson, everything unlocked, or what is due
+- [x] Spaced review (1/3/7/16/40 days) and 3 mixed review checkpoints that must be passed at 80%
+- [x] Tests (262), including a cross-check of shared formulas against BRX and PAX
+- [ ] **Preston:** work through the first five lessons and say which explanations or questions felt off
+- [ ] **Preston:** check the histidine pK<sub>a</sub> of about 6.0 against your biochem textbook (recalled, not re-checked)
+- [ ] Add lessons as new plant pages are built (harvest, viral inactivation, polishing, UF/DF)
+
 ## Open questions to check
 
 - Cytiva Table 3 does not print units for K<sub>d</sub>. The page reads them as mg/mL. Confirm.

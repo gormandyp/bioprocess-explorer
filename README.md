@@ -8,8 +8,20 @@ An interactive, clickable antibody plant. Each step shows a **live engineering m
 |---|---|---|---|---|
 | 1 | `bioreactor.html` | CHO batch culture: Monod growth, glucose, dissolved O₂ (k<sub>L</sub>a), antibody (Luedeking–Piret) | IgG1 made in CHO cells (PDB [1HZH](https://www.rcsb.org/structure/1HZH)) | 70 |
 | 3 | `protein-a-capture.html` | Langmuir isotherm + lumped kinetic breakthrough column | Fc + protein A (PDB [1FC2](https://www.rcsb.org/structure/1FC2)) | 55 |
+| Course | `learn.html` | Guided lessons, practice and spaced review over steps 1 and 3 | none (links to the two pages above) | 262 |
 
 The pages link through the plant strip at the top. The Bioreactor's **Load into Protein A capture** button carries the harvest titer to step 3 as its feed concentration.
+
+### Guided course (`learn.html`)
+
+Start here if the model pages feel like a lot at once. It teaches the ideas behind both pages one at a time, then keeps checking that they stuck.
+
+- **17 units**: 5 bioreactor lessons, 9 protein A lessons, and 3 review checkpoints that mix earlier lessons together. Each lesson builds on the one before it and unlocks when that one is cleared.
+- **Each lesson has three parts.** *Learn*: a "predict first" question, a short read, and a small live model to push around. *Practice*: the lesson's questions until each idea is right twice in a row; a miss comes back a few questions later with new numbers. *Test me*: a scored run over this lesson, everything unlocked, or only what is due.
+- **Questions are generated fresh every time** (calculations, multiple choice, and "which way does this move"), so there is nothing to memorise.
+- **Spaced review**: a right answer pushes that idea's next review out to 1, 3, 7, 16, then 40 days; a miss sends it back to the start. Due ideas are listed on the left.
+- **Same math as the model pages**: the test file checks every shared formula and constant against the two page engines, so the course cannot drift from the models. Numbers inside questions are invented within realistic ranges and say so on the page.
+- Progress is saved in your browser only (localStorage). The page needs no internet apart from optional fonts.
 
 ### Step 1: Bioreactor (`bioreactor.html`)
 
@@ -52,14 +64,16 @@ Terms:
 
 ## Tests
 
-Each page's model engine has its own test file (125 checks in all):
+Each page's engine has its own test file (387 checks in all):
 
 - `test/model.test.js` (Protein A, 55): hand-calculated isotherm and unit conversions, mass conservation, the sharp-front and linear-isotherm limits, grid convergence, direction of effects, published-data calibration.
 - `test/bioreactor.test.js` (Bioreactor, 70): exact exponential growth, the yield balance, Luedeking–Piret integral, oxygen steady state and its 1/k<sub>L</sub>a time constant, the oxygen ceiling, no negative values, step-size convergence, direction of effects, calibration.
+- `test/learn.test.js` (Course, 262): hand calculations for every lesson formula, each shared formula checked against the two model engines, 600 random versions of every question checked for form and grading, the unlock and review schedule, and every interactive widget over its slider ranges.
 
 ```bash
 node test/model.test.js
 node test/bioreactor.test.js
+node test/learn.test.js
 ```
 
 Open Terminal in this folder (on a Mac: right-click the folder in Finder → *New Terminal at Folder*), paste a line, and press Enter. Each should end with `0 failed`.
