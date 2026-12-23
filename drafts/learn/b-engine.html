@@ -1,0 +1,1161 @@
+<script>
+'use strict';
+/* ============ course engine (no DOM; loaded by test/learn.test.js) ============ */
+(function(){
+const MW_IGG = 150000;        // g/mol, typical IgG1 (about 150 kDa)
+const AVOGADRO = 6.02214076e23;
+
+/* Cited inputs. Any real number quoted in a lesson traces back to one of these, or is
+   tagged as an assumption. Questions use made-up numbers drawn inside these ranges. */
+const SOURCES = {
+  pdbfc:   {short:'Deisenhofer 1981 (PDB 1FC2)', cite:'Deisenhofer J. Crystallographic refinement and atomic models of a human Fc fragment and its complex with fragment B of protein A from Staphylococcus aureus at 2.9- and 2.8-Å resolution. Biochemistry 20:2361–2370 (1981).', url:'https://www.rcsb.org/structure/1FC2'},
+  pdbigg:  {short:'Saphire et al. 2001 (PDB 1HZH)', cite:'Saphire E.O. et al. Crystal structure of a neutralizing human IgG against HIV-1: a template for vaccine design. Science 293:1155–1159 (2001). Intact human IgG1, expressed in CHO cells.', url:'https://www.rcsb.org/structure/1HZH'},
+  prisma:  {short:'Cytiva PrismA app note', cite:'Cytiva. Capacity and performance of MabSelect PrismA protein A chromatography resin. Application note CY14008-02Jun20-AN (2020). Table 3 (Langmuir fits) and DBC at 6 min residence time.', url:'https://cdn.cytivalifesciences.com/api/public/content/digi-26524-original'},
+  sure:    {short:'Cytiva MabSelect SuRe data file', cite:'Cytiva. MabSelect SuRe data file CY12754-10Jul20-DF (2020). Table 1: d50v about 85 µm; QB10 about 35 mg hIgG/mL at 2.4 min residence time, 20 cm bed.', url:'https://pdf.dutscher.com/doc/17-5438-01/17-5438-01_FTen.pdf'},
+  ihling:  {short:'Ihling et al. 2021', cite:'Ihling N. et al. Time-resolved monitoring of the oxygen transfer rate of Chinese hamster ovary cells provides insights into culture behavior in shake flasks. Front. Bioeng. Biotechnol. 9:725498 (2021). CHO doubling time about 20 h; shake-flask kLa 8–42 h⁻¹; O₂ solubility about 0.22 mM at 36.5 °C.', url:'https://www.frontiersin.org/journals/bioengineering-and-biotechnology/articles/10.3389/fbioe.2021.725498/full'},
+  chaudhry:{short:'Chaudhry 2024 (BioProcess Intl.)', cite:'Chaudhry M.A. Lessons in bioreactor scale-up, part 3. BioProcess International (Sept 2024). CHO qO₂ 2–8 × 10⁻¹⁰ mmol/cell/h; C* about 0.21 mM at 37 °C in air.', url:'https://www.bioprocessintl.com/bioreactors/lessons-in-bioreactor-scale-up-part-3-experimental-determination-and-application-of-oxygen-mass--transfer-rate-mass-transfer-coefficient-and-oxygen-uptake-rate'},
+  kunert:  {short:'Kunert & Reinhart 2016', cite:'Kunert R., Reinhart D. Advances in recombinant antibody manufacturing. Appl. Microbiol. Biotechnol. 100:3451–3461 (2016). CHO batch titers about 1 g/L (1–10 g/L fed-batch).', url:'https://link.springer.com/article/10.1007/s00253-016-7388-9'},
+  lopez:   {short:'López-Meza et al. 2016', cite:'López-Meza J. et al. Using simple models to describe the kinetics of growth, glucose consumption, and monoclonal antibody formation in naive and infliximab producer CHO cells. Cytotechnology (2016). Shake flasks at 1.2–4.8 g/L glucose; Y_X/S 0.72–2.79 × 10⁶ cells/mL per g/L.', url:'https://pubmed.ncbi.nlm.nih.gov/26091615/'},
+  zalai:   {short:'Zalai et al. 2016', cite:'Zalai D. et al. A control strategy to investigate the relationship between specific productivity and high-mannose glycoforms in CHO cells. Appl. Microbiol. Biotechnol. 100:7011–7024 (2016). 1 L bioreactor seeded at 0.5 × 10⁶ cells/mL, 37 °C, DO 40% of air saturation.', url:'https://link.springer.com/article/10.1007/s00253-016-7380-4'},
+  his:     {short:'Histidine side-chain pK\u2090 (textbook)', cite:'Side-chain pK\u2090 of histidine is about 6.0 in free amino acid; in a folded protein it shifts with its surroundings. Standard biochemistry textbook value (Nelson D.L., Cox M.M. Lehninger Principles of Biochemistry). Recalled, not re-checked online, and used here only to draw the shape of the curve.', url:''},
+  assume:  {short:'Assumption', cite:'A round value chosen so a lesson has something to work with, not a measurement. Where it matters, the model pages let you change it.', url:''},
+};
+
+/* =======================================================================
+   1. The shared formulas.
+   These are the same expressions the two model pages use. test/learn.test.js
+   checks each one against PAX (protein-a-capture.html) or BRX (bioreactor.html)
+   so the course and the models can never drift apart.
+   ======================================================================= */
+
+/* -- capture -- */
+function langmuir(C, qmax, Kd){ return C<=0 ? 0 : qmax*C/(Kd+C); }     // mg per mL of packed bed
+function occupancy(C, Kd){ return C<=0 ? 0 : C/(Kd+C); }               // fraction of sites filled
+function mgmlToNM(c){ return c/MW_IGG*1e9; }                           // mg/mL = g/L -> nM
+function nmToMgml(n){ return n*1e-9*MW_IGG; }
+/* LDF rate constant (1/s) from pore diffusion: k = 15 De C0 / (Rp^2 q0p) */
+function ldfK(p){
+  const Rp = p.dp_um*1e-4/2;                            // um -> cm, radius
+  const q0p = langmuir(p.C0, p.qmax, p.Kd)/(1-p.epsB);  // mg/mL bed -> mg/mL particle
+  return 15*p.De*p.C0/(Rp*Rp*q0p);
+}
+/* Column volumes loaded before breakthrough if binding were instant and the column perfect */
+function shockCV(p){ return p.epsB + langmuir(p.C0, p.qmax, p.Kd)/p.C0; }
+/* Dynamic binding capacity in mg per mL of bed from the column volumes loaded */
+function dbcFromCV(C0, cv, epsB){ return C0*(cv - epsB); }
+function residenceTime(cv_mL, flow_mL_min){ return cv_mL/flow_mL_min; }   // minutes
+
+/* -- bioreactor -- */
+function monodMu(muMax, S, Ks){ return S>0 ? muMax*S/(Ks+S) : 0; }        // 1/h
+function doublingTime(mu){ return Math.LN2/mu; }                         // h
+function muFromTd(td){ return Math.LN2/td; }                             // 1/h
+function our(qO2, X){ return qO2*X*1e9; }      // mmol/cell/h, X in 1e6/mL -> mmol/L/h
+function otr(kLa, Cstar, C){ return kLa*(Cstar-C); }                      // mmol/L/h
+function cellCeiling(kLa, Cstar, qO2){ return kLa*Cstar/(qO2*1e9); }      // 1e6 cells/mL
+function titerFromQp(qp_pg, X_e6, days){ return qp_pg*X_e6*days*1e-3; }   // g/L
+function cellsFromGlucose(Yxs, S0){ return Yxs*S0; }                      // 1e6 cells/mL
+function moleculesPerSec(qp_pg){ return qp_pg*1e-12/MW_IGG*AVOGADRO/86400; }
+
+/* -- chemistry -- */
+/* fraction of a side chain carrying its proton, Henderson-Hasselbalch */
+function protonated(pH, pKa){ return 1/(1+Math.pow(10, pH-pKa)); }
+
+const F = {langmuir, occupancy, mgmlToNM, nmToMgml, ldfK, shockCV, dbcFromCV, residenceTime,
+  monodMu, doublingTime, muFromTd, our, otr, cellCeiling, titerFromQp, cellsFromGlucose,
+  moleculesPerSec, protonated};
+
+/* Standing values the lessons and questions draw on */
+const REF = {
+  Cstar: 0.21,      // mM dissolved O2 at air saturation, 37 C   [chaudhry]
+  epsB: 0.35,       // bed porosity, assumed                      [assume]
+  dp_um: 85,        // bead diameter                              [sure]
+  De: 2.52e-8,      // effective pore diffusivity, fitted on the capture page
+  bedCm: 20,        // bed height used for the velocity readout   [sure]
+  hisPKa: 6.0,      // histidine side chain                       [his]
+};
+
+/* =======================================================================
+   2. Seeded randomness, so a question can be rebuilt exactly from its seed
+   (and so the tests can sweep thousands of variants).
+   ======================================================================= */
+function rng(seed){
+  let a = (seed>>>0) || 1;
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a>>>15, 1 | a);
+    t = t + Math.imul(t ^ t>>>7, 61 | t) ^ t;
+    return ((t ^ t>>>14) >>> 0) / 4294967296;
+  };
+}
+function rnd(r, lo, hi, step){
+  const n = Math.round((hi-lo)/step);
+  return +(lo + step*Math.floor(r()*(n+1))).toFixed(8);
+}
+function pickOne(r, arr){ return arr[Math.floor(r()*arr.length)]; }
+function shuffle(r, arr){
+  const a = arr.slice();
+  for(let i=a.length-1;i>0;i--){ const j=Math.floor(r()*(i+1)); const t=a[i]; a[i]=a[j]; a[j]=t; }
+  return a;
+}
+/* readable number: 3 significant figures, no trailing zeros, thousands separators */
+function fmt(x, sig){
+  if(!isFinite(x)) return '--';
+  sig = sig||3;
+  const ax = Math.abs(x);
+  let s;
+  if(ax!==0 && (ax<1e-3 || ax>=1e6)) return x.toExponential(Math.max(0,sig-1)).replace('e','e');
+  const dp = ax===0 ? 0 : Math.max(0, sig - 1 - Math.floor(Math.log10(ax)));
+  s = x.toFixed(Math.min(6, dp));
+  if(s.indexOf('.')>=0) s = s.replace(/0+$/,'').replace(/\.$/,'');
+  const parts = s.split('.');
+  parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  return parts.join('.');
+}
+const N = x => '<span class="num">'+x+'</span>';   // wrap a number so it stands out in a prompt
+
+/* question builders ---------------------------------------------------- */
+function mcq(r, o){
+  const choices = shuffle(r, [o.right].concat(o.wrong));
+  return {kind:'mc', ask:o.ask, choices, answer:choices.indexOf(o.right), why:o.why, hint:o.hint||''};
+}
+const DIRS = ['It goes up', 'It goes down', 'It hardly changes'];
+function dirq(r, o){
+  return {kind:'mc', ask:o.ask, choices:DIRS.slice(), answer:DIRS.indexOf(o.right), why:o.why, hint:o.hint||''};
+}
+function numq(o){
+  return {kind:'num', ask:o.ask, answer:o.answer, tol:o.tol===undefined?0.03:o.tol,
+    unitLabel:o.unit||'', why:o.why, hint:o.hint||''};
+}
+
+/* =======================================================================
+   3. The concepts. One concept = one thing you should be able to do.
+   Each has several generators so you never get the same question twice
+   in a row, and the numbers change every time.
+   ======================================================================= */
+const CONCEPTS = [
+
+/* ---------- a1: what the cells are doing ---------- */
+{id:'a1-units', unit:'a1', label:'Read a specific productivity', gens:[
+  r=>mcq(r, {
+    ask:'A cell line is described as '+N(rnd(r,15,40,5)+' pg/cell/day')+'. What is being measured?',
+    right:'How much antibody one cell secretes in a day',
+    wrong:['How much glucose one cell eats in a day','How many cells end up in 1 mL','How much antibody is in a litre of broth'],
+    why:'A picogram (pg) is 10<sup>-12</sup> g. This is antibody made per cell per day, written q<sub>p</sub> and called <b>specific productivity</b>. On its own it tells you nothing about titer: you still have to multiply by how many cells you have and for how long.'}),
+  r=>mcq(r, {
+    ask:'Two runs reach the same final titer. Run A had twice the cells of run B. What do you know about q<sub>p</sub>?',
+    right:'Run A\u2019s cells were about half as productive, each',
+    wrong:['Run A\u2019s cells were twice as productive, each','Both runs had the same q\u209a','Nothing at all'],
+    why:'Titer is roughly q<sub>p</sub> &times; cells &times; time. If the titer matched with twice the cells, each cell must have been making about half as much.'}),
+]},
+{id:'a1-titer', unit:'a1', label:'Turn productivity into titer', gens:[
+  r=>{ const qp=rnd(r,10,40,1), X=rnd(r,5,20,0.5), d=rnd(r,3,10,1);
+    return numq({
+      ask:'A batch holds on average '+N(fmt(X)+' \u00d7 10\u2076 cells/mL')+' for '+N(d+' days')+', and each cell makes '+N(qp+' pg')+' of antibody per day. What titer do you finish with?',
+      answer:titerFromQp(qp,X,d), unit:'g/L', tol:0.04,
+      hint:'pg &times; cells/mL gives pg/mL. Then climb the units: pg \u2192 g is 10<sup>-12</sup>, and mL \u2192 L is &times;1000.',
+      why:'q<sub>p</sub> &times; X &times; days = '+qp+' pg/cell/day &times; '+fmt(X*1e6)+' cells/mL &times; '+d+' days = '+fmt(qp*X*1e6)+' pg/mL/day &times; '+d+'. In grams per litre that is <span class="mono">'+fmt(titerFromQp(qp,X,d))+' g/L</span>. A short cut for these units: g/L = pg/cell/day &times; (cells in millions per mL) &times; days &divide; 1000.'});},
+  r=>{ const qp=rnd(r,10,40,1);
+    return numq({
+      ask:'A cell makes '+N(qp+' pg')+' of antibody a day. Antibody weighs about 150 kDa (150,000 g/mol). How many antibody molecules is that per second?',
+      answer:moleculesPerSec(qp), unit:'molecules/s', tol:0.05,
+      hint:'Grams \u2192 moles \u2192 molecules, then spread it over 86,400 seconds.',
+      why:qp+' pg = '+fmt(qp*1e-12,2)+' g per day. Divide by 150,000 g/mol, multiply by Avogadro\u2019s 6.022 &times; 10<sup>23</sup>, divide by 86,400 s: about <span class="mono">'+fmt(moleculesPerSec(qp))+'</span> molecules a second. A cell is assembling and exporting a few thousand antibodies every second.'});},
+]},
+{id:'a1-dir', unit:'a1', label:'What moves the titer', gens:[
+  r=>dirq(r, {ask:'The cells die two days earlier than usual, everything else the same. What happens to the final titer?',
+    right:'It goes down',
+    why:'Titer piles up as long as living cells are there to make it. Losing two days of cells loses two days of antibody. This is why most of the work in a bioreactor goes into keeping cells alive longer, not into making them grow faster.'}),
+  r=>dirq(r, {ask:'A new clone makes twice as much antibody per cell per day, and grows exactly the same way. What happens to the final titer?',
+    right:'It goes up',
+    why:'Titer is roughly q<sub>p</sub> &times; cells &times; time, so doubling q<sub>p</sub> with the same growth roughly doubles the titer.'}),
+  r=>dirq(r, {ask:'You seed four times as many cells, but the culture still peaks at the same cell density and still crashes on day 7. What happens to the final titer?',
+    right:'It hardly changes',
+    why:'What matters is the area under the cell-density curve, not where it starts. Seeding heavier gets you to the peak sooner, which helps a little, but if the peak and the crash are unchanged the total cell-days barely move.'}),
+]},
+
+/* ---------- a2: growth and doubling time ---------- */
+{id:'a2-td', unit:'a2', label:'Doubling time and growth rate', gens:[
+  r=>{ const td=rnd(r,14,36,0.5), mu=muFromTd(td);
+    return numq({ask:'A culture grows at '+N(fmt(mu,3)+' per hour')+'. What is its doubling time?',
+      answer:td, unit:'hours', tol:0.03,
+      hint:'t<sub>d</sub> = ln 2 / \u03bc, and ln 2 = 0.693.',
+      why:'t<sub>d</sub> = ln 2 / \u03bc = 0.693 / '+fmt(mu,3)+' = <span class="mono">'+fmt(td)+' h</span>. CHO cells sit around 20 h (Ihling 2021), so this is a normal-looking culture.'});},
+  r=>{ const td=rnd(r,14,36,0.5);
+    return numq({ask:'Cells double every '+N(td+' hours')+'. What is \u03bc, the specific growth rate?',
+      answer:muFromTd(td), unit:'per hour', tol:0.03,
+      hint:'\u03bc = ln 2 / t<sub>d</sub>.',
+      why:'\u03bc = 0.693 / '+td+' = <span class="mono">'+fmt(muFromTd(td),3)+' h<sup>-1</sup></span>. \u03bc is the fraction the population grows by each hour, so 0.035 h<sup>-1</sup> means the culture adds about 3.5% more cells every hour.'});},
+]},
+{id:'a2-doublings', unit:'a2', label:'Count the doublings', gens:[
+  r=>{ const td=rnd(r,16,28,2), n=rnd(r,2,6,1), h=td*n;
+    return numq({ask:'Cells double every '+N(td+' h')+'. How many doublings fit into '+N(fmt(h)+' hours')+'?',
+      answer:n, unit:'doublings', tol:0.02,
+      hint:'Divide the time by the doubling time.',
+      why:fmt(h)+' h &divide; '+td+' h = <span class="mono">'+n+'</span> doublings.'});},
+  r=>{ const X0=rnd(r,0.3,1,0.1), n=rnd(r,2,6,1), td=rnd(r,16,28,2);
+    return numq({ask:'You seed at '+N(fmt(X0)+' \u00d7 10\u2076 cells/mL')+' and the cells double every '+N(td+' h')+'. If nothing limited them, what density would you reach after '+N(fmt(td*n)+' hours')+'?',
+      answer:X0*Math.pow(2,n), unit:'\u00d7 10\u2076 cells/mL', tol:0.03,
+      hint:'That is '+n+' doublings. Each doubling multiplies by 2.',
+      why:fmt(td*n)+' h is '+n+' doublings, so '+fmt(X0)+' &times; 2<sup>'+n+'</sup> = <span class="mono">'+fmt(X0*Math.pow(2,n))+' &times; 10\u2076 cells/mL</span>. Real cultures peak well below this, which is exactly what the next two lessons are about.'});},
+]},
+{id:'a2-dir', unit:'a2', label:'Exponential growth, in words', gens:[
+  r=>mcq(r, {ask:'Why does a growth curve on a normal (linear) axis look flat for the first couple of days and then shoot up?',
+    right:'Each doubling adds more cells than the one before, because it starts from a bigger number',
+    wrong:['The cells grow slowly at first and speed up as they warm up','The measurement is not sensitive at low density','Glucose has to build up before growth can start'],
+    why:'Growth rate per cell is the same the whole time. 0.5 \u2192 1 adds half a million; 8 \u2192 16 adds eight million. Same doubling, sixteen times the increase. That is all "exponential" means.'}),
+  r=>dirq(r, {ask:'The incubator drifts cold and the doubling time stretches from 20 h to 28 h. Over a fixed 7-day batch, what happens to the peak cell density?',
+    right:'It goes down',
+    why:'Longer doubling time = fewer doublings in the same week. At 20 h a week is 8.4 doublings; at 28 h it is 6. That is about a 5-fold difference in cells.'}),
+]},
+
+/* ---------- a3: Monod ---------- */
+{id:'a3-half', unit:'a3', label:'What K\u209b means', gens:[
+  r=>mcq(r, {ask:'Glucose in the broth is sitting at exactly K<sub>s</sub>. How fast are the cells growing?',
+    right:'At half of \u03bc<sub>max</sub>',
+    wrong:['At \u03bc\u2098\u2090\u2093','They have stopped','At twice \u03bc\u2098\u2090\u2093'],
+    why:'Put S = K<sub>s</sub> into \u03bc = \u03bc<sub>max</sub> S/(K<sub>s</sub>+S) and you get \u03bc<sub>max</sub> K<sub>s</sub>/(2K<sub>s</sub>) = \u03bc<sub>max</sub>/2. That is the definition of a half-saturation constant: the concentration where you run at half speed.'}),
+  r=>{ const Ks=rnd(r,0.05,0.5,0.05);
+    return numq({ask:'K<sub>s</sub> for glucose is '+N(fmt(Ks)+' g/L')+'. At what glucose concentration do the cells grow at half their top speed?',
+      answer:Ks, unit:'g/L', tol:0.02,
+      hint:'Read the definition of K<sub>s</sub> rather than doing algebra.',
+      why:'K<sub>s</sub> <i>is</i> that concentration: <span class="mono">'+fmt(Ks)+' g/L</span>. It is a statement about the cells\u2019 appetite, not about how much sugar you put in.'});},
+]},
+{id:'a3-num', unit:'a3', label:'Work out a Monod growth rate', gens:[
+  r=>{ const Ks=rnd(r,0.05,0.5,0.05), S=rnd(r,0.05,4,0.05);
+    return numq({ask:'Glucose is at '+N(fmt(S)+' g/L')+' and K<sub>s</sub> is '+N(fmt(Ks)+' g/L')+'. What percentage of top speed are the cells growing at?',
+      answer:100*S/(Ks+S), unit:'%', tol:0.02,
+      hint:'The Monod factor is S/(K<sub>s</sub>+S). Multiply by 100.',
+      why:'S/(K<sub>s</sub>+S) = '+fmt(S)+'/('+fmt(Ks)+'+'+fmt(S)+') = '+fmt(S/(Ks+S),3)+', i.e. <span class="mono">'+fmt(100*S/(Ks+S))+'%</span> of \u03bc<sub>max</sub>.'});},
+  r=>{ const td=rnd(r,16,26,1), Ks=rnd(r,0.05,0.4,0.05), S=rnd(r,0.1,3,0.1), mu=muFromTd(td);
+    return numq({ask:'\u03bc<sub>max</sub> comes from a '+N(td+' h')+' doubling time. Glucose is '+N(fmt(S)+' g/L')+' with K<sub>s</sub> = '+N(fmt(Ks)+' g/L')+'. What is \u03bc right now?',
+      answer:monodMu(mu,S,Ks), unit:'per hour', tol:0.04,
+      hint:'First \u03bc<sub>max</sub> = ln 2 / t<sub>d</sub>, then multiply by S/(K<sub>s</sub>+S).',
+      why:'\u03bc<sub>max</sub> = 0.693/'+td+' = '+fmt(mu,3)+' h<sup>-1</sup>; the Monod factor is '+fmt(S/(Ks+S),3)+'; so \u03bc = <span class="mono">'+fmt(monodMu(mu,S,Ks),3)+' h<sup>-1</sup></span>.'});},
+]},
+{id:'a3-shape', unit:'a3', label:'Why the crash is sudden', gens:[
+  r=>mcq(r, {ask:'CHO cells have a K<sub>s</sub> for glucose near 0.1 g/L, and a batch starts with 4.5 g/L. What does the growth rate do over most of the batch?',
+    right:'It stays at nearly full speed, and only falls once the glucose is almost gone',
+    wrong:['It falls steadily as glucose is used up','It climbs as the glucose falls','It sits at half speed throughout'],
+    why:'At 4.5 g/L the Monod factor is 4.5/4.6 = 0.98. At 0.5 g/L it is still 0.83. Only below about 0.1 g/L does it collapse. A small K<sub>s</sub> turns a gentle formula into a cliff: nothing happens, nothing happens, then everything happens at once.'}),
+  r=>mcq(r, {ask:'Which pair of numbers would make growth rate noticeably depend on glucose for most of a batch?',
+    right:'K\u209b = 2 g/L, starting glucose 4 g/L',
+    wrong:['K\u209b = 0.1 g/L, starting glucose 4 g/L','K\u209b = 0.01 g/L, starting glucose 6 g/L','K\u209b = 0.1 g/L, starting glucose 10 g/L'],
+    why:'What matters is the ratio S/K<sub>s</sub>. With K<sub>s</sub> = 2 and S = 4 the factor is 0.67 and falling fast, so glucose is felt the whole way. When K<sub>s</sub> is tiny next to S, the factor sits at 0.98 and glucose is invisible until the end.'}),
+]},
+
+/* ---------- a4: oxygen ---------- */
+{id:'a4-ceiling', unit:'a4', label:'The oxygen ceiling on cell density', gens:[
+  r=>{ const kLa=rnd(r,5,30,1), q=rnd(r,2,8,0.5), C=REF.Cstar;
+    return numq({ask:'k<sub>L</sub>a is '+N(kLa+' per hour')+' and oxygen saturation is '+N(C+' mM')+'. Each cell burns '+N(fmt(q)+' \u00d7 10\u207b\u00b9\u2070 mmol')+' of oxygen an hour. At most, how many cells per mL can the air feed?',
+      answer:cellCeiling(kLa,C,q*1e-10), unit:'\u00d7 10\u2076 cells/mL', tol:0.04,
+      hint:'Best-case supply is k<sub>L</sub>a &times; C*. Divide it by what one cell needs, then put it in millions per mL.',
+      why:'Supply at best is '+kLa+' &times; '+C+' = '+fmt(kLa*C)+' mmol/L/h. One million cells per mL is 10\u2079 cells per litre, needing '+fmt(q*1e-10*1e9,3)+' mmol/h. Dividing: <span class="mono">'+fmt(cellCeiling(kLa,C,q*1e-10))+' \u00d7 10\u2076 cells/mL</span>. This is why bigger bioreactors fight over stirring and sparging, not over cell lines.'});},
+  r=>dirq(r, {ask:'You turn the stirrer up and sparge harder, which raises k<sub>L</sub>a. What happens to the cell density the vessel can support?',
+    right:'It goes up',
+    why:'The ceiling is k<sub>L</sub>a &times; C* / q<sub>O2</sub>. More transfer, more cells \u2014 up to the point where shear starts killing them, which is the real reason you cannot just keep turning it up.'}),
+  r=>dirq(r, {ask:'A new clone is hungrier for oxygen: q<sub>O2</sub> per cell goes up. What happens to the cell density the vessel can support?',
+    right:'It goes down',
+    why:'q<sub>O2</sub> is on the bottom of k<sub>L</sub>a C*/q<sub>O2</sub>. Each cell eating more means fewer cells fed by the same bubbles.'}),
+]},
+{id:'a4-driving', unit:'a4', label:'What drives oxygen transfer', gens:[
+  r=>mcq(r, {ask:'As the dissolved oxygen in the broth rises towards saturation, what happens to the rate oxygen moves in from the bubbles?',
+    right:'It falls, because transfer is driven by the gap C* \u2212 C',
+    wrong:['It rises, because there is more oxygen around','It does not change','It reverses and oxygen leaves the broth'],
+    why:'OTR = k<sub>L</sub>a (C* \u2212 C). C* is the most the liquid can hold; C is what it holds now. Transfer is driven by the gap, so a nearly saturated broth takes up oxygen slowly. The flip side is useful: a culture that has pulled its DO down is <i>easier</i> to supply.'}),
+  r=>mcq(r, {ask:'k<sub>L</sub>a is quoted in units of "per hour". What does k<sub>L</sub>a = 10 h\u207b\u00b9 mean in plain words?',
+    right:'Starting from oxygen-free broth, the bubbles can deliver about ten times the broth\u2019s saturated oxygen content each hour',
+    wrong:['Ten percent of the oxygen in the bubbles dissolves','Ten litres of air go in every hour','The broth can hold ten mmol of oxygen per litre'],
+    why:'OTR<sub>max</sub> = k<sub>L</sub>a &times; C*. With C* = 0.21 mM, a k<sub>L</sub>a of 10 h<sup>-1</sup> delivers 2.1 mmol/L/h, which is ten saturations\u2019 worth an hour. Oxygen has to be re-supplied constantly because the broth holds so little of it at any moment.'}),
+]},
+{id:'a4-balance', unit:'a4', label:'Supply against demand', gens:[
+  r=>{ const kLa=rnd(r,5,25,1), q=rnd(r,2,8,0.5), X=rnd(r,2,15,0.5);
+    const d=our(q*1e-10,X), s=kLa*REF.Cstar;
+    return mcq(r, {ask:'At '+N(fmt(X)+' \u00d7 10\u2076 cells/mL')+' with q<sub>O2</sub> = '+N(fmt(q)+' \u00d7 10\u207b\u00b9\u2070 mmol/cell/h')+', demand is '+N(fmt(d)+' mmol/L/h')+'. The best the bubbles can do at k<sub>L</sub>a = '+N(kLa+' h\u207b\u00b9')+' is '+N(fmt(s)+' mmol/L/h')+'. What happens?',
+      right: d<s ? 'Dissolved oxygen settles at some level above zero and the cells keep growing'
+                 : 'Dissolved oxygen falls to near zero and growth is throttled by oxygen',
+      wrong: d<s ? ['Dissolved oxygen falls to near zero and growth is throttled by oxygen','Oxygen has no effect at this density','The cells stop eating glucose']
+                 : ['Dissolved oxygen settles comfortably above zero','The bubbles make up the difference later','The cells switch to making more antibody instead'],
+      why:'Demand is '+fmt(d)+' and the ceiling on supply is '+fmt(s)+' mmol/L/h, so demand is '+(d<s?'under':'over')+' it. When demand passes the ceiling, DO is dragged to the floor, the oxygen Monod term bites, and growth slows until demand matches what the bubbles can actually deliver. The culture balances itself \u2014 at a worse place than you wanted.'});},
+]},
+
+/* ---------- a5: yield and the real ceiling ---------- */
+{id:'a5-yield', unit:'a5', label:'Cells per gram of glucose', gens:[
+  r=>{ const Y=rnd(r,0.7,2.8,0.1), S0=rnd(r,1,8,0.5);
+    return numq({ask:'The line makes '+N(fmt(Y)+' \u00d7 10\u2076 cells/mL')+' for every g/L of glucose it eats. You start with '+N(fmt(S0)+' g/L')+'. How many cells can the sugar build?',
+      answer:cellsFromGlucose(Y,S0), unit:'\u00d7 10\u2076 cells/mL', tol:0.03,
+      hint:'Yield &times; starting glucose.',
+      why:'Y<sub>X/S</sub> &times; S\u2080 = '+fmt(Y)+' &times; '+fmt(S0)+' = <span class="mono">'+fmt(cellsFromGlucose(Y,S0))+' &times; 10\u2076 cells/mL</span>. This is a budget, not a prediction: cells also burn glucose just staying alive, so you get less.'});},
+  r=>dirq(r, {ask:'You double the starting glucose and change nothing else. What happens to the number of cells the sugar could build?',
+    right:'It goes up',
+    why:'Cells from food = Y<sub>X/S</sub> &times; S\u2080, so twice the sugar is twice the budget. Whether the culture actually gets there is another matter \u2014 the air may run out first, and high glucose brings its own problems (lactate).'}),
+]},
+{id:'a5-limiting', unit:'a5', label:'Which ceiling bites first', gens:[
+  r=>{ const Y=rnd(r,0.7,2.8,0.1), S0=rnd(r,1,8,0.5), kLa=rnd(r,4,30,1), q=4;
+    const food=cellsFromGlucose(Y,S0), air=cellCeiling(kLa,REF.Cstar,q*1e-10);
+    const same=Math.abs(food-air)/Math.max(food,air)<0.08;
+    return mcq(r, {ask:'The glucose can build '+N(fmt(food)+' \u00d7 10\u2076 cells/mL')+' and the bubbles can feed '+N(fmt(air)+' \u00d7 10\u2076 cells/mL')+'. What limits this culture?',
+      right: same ? 'Both run out at about the same time' : (food<air ? 'Glucose \u2014 the culture runs out of food first' : 'Oxygen \u2014 the culture runs out of air first'),
+      wrong: same ? ['Glucose \u2014 by a wide margin','Oxygen \u2014 by a wide margin','Neither limits it'] :
+             (food<air ? ['Oxygen \u2014 the culture runs out of air first','Neither, the cells stop on their own','Both run out at the same time']
+                       : ['Glucose \u2014 the culture runs out of food first','Neither, the cells stop on their own','Both run out at the same time']),
+      why:'A culture is held back by whichever ceiling is lower, exactly like a factory with a slow machine. Here it is <b>'+(same?'a tie':(food<air?'food':'air'))+'</b>. Raising the other one buys you nothing, which is the most expensive mistake on this page to make in real life.'});},
+  r=>mcq(r, {ask:'In a batch, why does the antibody curve flatten out near the end?',
+    right:'Growth stops and cells start dying once the glucose is gone, so there are fewer cells left making antibody',
+    wrong:['The antibody breaks down as fast as it is made','The protein A column has reached its capacity','Dissolved oxygen saturates the broth and stops the cells'],
+    why:'Antibody accumulates at a rate set by how many living cells there are. Once glucose runs out, growth stops, the death rate rises, and the viable cell count falls \u2014 so the titer curve bends over. Fed-batch exists to put that moment off.'}),
+]},
+
+/* ---------- b1: why protein A ---------- */
+{id:'b1-binds', unit:'b1', label:'What protein A grabs', gens:[
+  r=>mcq(r, {ask:'Protein A grabs which part of an antibody?',
+    right:'The Fc stem \u2014 the bottom of the Y',
+    wrong:['The Fab tips, where the antibody binds its target','Only the sugar chains','The whole surface, evenly'],
+    why:'Protein A\u2019s B domain binds at the hinge between the two Fc domains \u2014 the same patch on every IgG1, whatever the antibody was raised against. That is what makes one resin work for a whole pipeline of different drugs. You can see the contact on the capture page, computed from PDB 1FC2.'}),
+  r=>mcq(r, {ask:'Why is it useful that protein A binds the Fc and not the Fab?',
+    right:'Every IgG1 has the same Fc, so one resin works for any antibody',
+    wrong:['The Fab would be damaged by binding','The Fc is the part you want to throw away','Fab binding would be too strong to reverse'],
+    why:'The Fab tips differ for every antibody \u2014 that is the whole point of them. The Fc is shared. Binding the shared part means a platform process: the same column, buffers and method for molecule after molecule.'}),
+]},
+{id:'b1-pass', unit:'b1', label:'Why everything else flows through', gens:[
+  r=>mcq(r, {ask:'A clarified harvest holds your antibody plus hundreds of host-cell proteins. Why does nearly all of that wash straight through the column?',
+    right:'Only IgG carries the Fc patch that protein A sticks to',
+    wrong:['The other proteins are too large to enter the beads','The other proteins come off later with the low-pH buffer','The column is run too fast for them to bind'],
+    why:'This is <b>affinity</b> chromatography: the resin is chemically picky rather than sorting by size or charge. One step typically takes antibody from a few percent of total protein to over 95% pure, which is why it is the first thing after the harvest.'}),
+  r=>mcq(r, {ask:'What finally makes protein A let go of the antibody?',
+    right:'Dropping the pH to about 3.5',
+    wrong:['Heating the column','Running high salt through it','Switching the pump off and waiting'],
+    why:'Low pH protonates histidines in the contact patch and the fit falls apart. You will work through the chemistry in the elution lesson at the end of this track.'}),
+]},
+
+/* ---------- b2: capacity and its units ---------- */
+{id:'b2-units', unit:'b2', label:'What "mg/mL" counts', gens:[
+  r=>mcq(r, {ask:'A resin data sheet says 65 mg/mL. Sixty-five milligrams of antibody per millilitre of <i>what</i>?',
+    right:'Packed resin in the column, beads plus the liquid between them',
+    wrong:['Feed solution','Elution buffer','Solid bead material with no liquid'],
+    why:'Capacities are quoted per mL of <b>packed bed</b>, because that is what you buy and what you pack. It matters: about 35% of that volume is liquid between the beads, so per mL of actual bead the figure is higher. The capture page converts between the two when it works out how fast antibody soaks into a bead.'}),
+  r=>mcq(r, {ask:'You are given a capacity in mg/mL and a feed in mg/mL. Are they the same kind of quantity?',
+    right:'No \u2014 one is per mL of resin, the other per mL of liquid',
+    wrong:['Yes, they can be compared directly','No \u2014 one is a mass and the other a concentration','Yes, as long as the antibody is 150 kDa'],
+    why:'They share a unit and mean different things. Capacity is a loading: mass held per volume of <i>bed</i>. Feed is a concentration: mass dissolved per volume of <i>liquid</i>. Their ratio, q*/C\u2080, is the number of column volumes of feed a column can strip \u2014 which is exactly where the breakthrough lesson starts.'}),
+]},
+{id:'b2-size', unit:'b2', label:'Size a column', gens:[
+  r=>{ const V=rnd(r,100,2000,50), q=rnd(r,40,100,5);
+    return numq({ask:'A column holds '+N(fmt(V)+' mL')+' of packed resin with a capacity of '+N(q+' mg/mL')+'. How much antibody can it hold?',
+      answer:V*q/1000, unit:'grams', tol:0.02,
+      hint:'mL &times; mg/mL gives mg. Then mg \u2192 g.',
+      why:fmt(V)+' mL &times; '+q+' mg/mL = '+fmt(V*q)+' mg = <span class="mono">'+fmt(V*q/1000)+' g</span>.'});},
+  r=>{ const V=rnd(r,100,2000,50), q=rnd(r,40,100,5), C0=rnd(r,1,8,0.5);
+    return numq({ask:'The same '+N(fmt(V)+' mL')+' column at '+N(q+' mg/mL')+' is loaded with harvest at '+N(fmt(C0)+' g/L')+'. How many litres of harvest does it take to fill it?',
+      answer:V*q/1000/C0, unit:'litres', tol:0.03,
+      hint:'Work out the grams it holds, then divide by grams per litre of feed.',
+      why:'It holds '+fmt(V*q/1000)+' g; the harvest carries '+fmt(C0)+' g per litre; so <span class="mono">'+fmt(V*q/1000/C0)+' L</span>. Notice how a small column swallows a large tank \u2014 that concentrating effect is half the value of the step.'});},
+]},
+
+/* ---------- b3: Langmuir ---------- */
+{id:'b3-half', unit:'b3', label:'What K\u2091 means for a resin', gens:[
+  r=>{ const qmax=rnd(r,50,100,5), Kd=rnd(r,0.1,0.6,0.05);
+    return numq({ask:'A resin has q<sub>max</sub> = '+N(qmax+' mg/mL')+' and K<sub>d</sub> = '+N(fmt(Kd)+' mg/mL')+'. With the feed sitting at exactly '+N(fmt(Kd)+' mg/mL')+', how much antibody does each mL of resin hold at equilibrium?',
+      answer:qmax/2, unit:'mg/mL', tol:0.02,
+      hint:'Put C = K<sub>d</sub> into q = q<sub>max</sub> C/(K<sub>d</sub>+C).',
+      why:'q = q<sub>max</sub> K<sub>d</sub>/(2K<sub>d</sub>) = q<sub>max</sub>/2 = <span class="mono">'+fmt(qmax/2)+' mg/mL</span>. K<sub>d</sub> is the concentration at which the sites are half full. Smaller K<sub>d</sub> = tighter grip = sites fill at lower feed concentration.'});},
+  r=>mcq(r, {ask:'Resin A has K<sub>d</sub> = 0.1 mg/mL and resin B has K<sub>d</sub> = 0.5 mg/mL, with the same q<sub>max</sub>. Which holds more antibody from a dilute 0.2 mg/mL feed?',
+    right:'Resin A, because a smaller K\u2091 means it fills at lower concentration',
+    wrong:['Resin B, because a larger K\u2091 means more binding','Both the same \u2014 q\u2098\u2090\u2093 is what matters','Neither binds at 0.2 mg/mL'],
+    why:'At C = 0.2: resin A gives q<sub>max</sub> &times; 0.2/0.3 = 0.67 q<sub>max</sub>; resin B gives 0.2/0.7 = 0.29 q<sub>max</sub>. K<sub>d</sub> decides how dilute a feed you can still strip. With a strong binder and a normal 5 mg/mL harvest both are near full, which is why q<sub>max</sub> is what resin adverts shout about.'}),
+]},
+{id:'b3-num', unit:'b3', label:'Read a value off the isotherm', gens:[
+  r=>{ const qmax=rnd(r,50,100,5), Kd=rnd(r,0.1,0.6,0.05), C=rnd(r,0.2,8,0.2);
+    return numq({ask:'q<sub>max</sub> = '+N(qmax+' mg/mL')+', K<sub>d</sub> = '+N(fmt(Kd)+' mg/mL')+', feed = '+N(fmt(C)+' mg/mL')+'. What is the equilibrium capacity q*?',
+      answer:langmuir(C,qmax,Kd), unit:'mg/mL', tol:0.03,
+      hint:'q* = q<sub>max</sub> C/(K<sub>d</sub> + C).',
+      why:'q* = '+qmax+' &times; '+fmt(C)+'/('+fmt(Kd)+'+'+fmt(C)+') = <span class="mono">'+fmt(langmuir(C,qmax,Kd))+' mg/mL</span>, which is '+fmt(100*occupancy(C,Kd))+'% of q<sub>max</sub>.'});},
+  r=>{ const qmax=rnd(r,50,100,5), Kd=rnd(r,0.1,0.6,0.05), C=rnd(r,1,8,0.5);
+    return numq({ask:'With K<sub>d</sub> = '+N(fmt(Kd)+' mg/mL')+' and a feed of '+N(fmt(C)+' mg/mL')+', what percentage of the binding sites are occupied at equilibrium?',
+      answer:100*occupancy(C,Kd), unit:'%', tol:0.02,
+      hint:'Occupancy is C/(K<sub>d</sub>+C) \u2014 the isotherm without q<sub>max</sub>.',
+      why:'C/(K<sub>d</sub>+C) = '+fmt(C)+'/('+fmt(Kd)+'+'+fmt(C)+') = <span class="mono">'+fmt(100*occupancy(C,Kd))+'%</span>. At a normal harvest strength the sites are nearly all spoken for, so the resin is working near q<sub>max</sub>.'});},
+]},
+{id:'b3-plateau', unit:'b3', label:'Why the curve flattens', gens:[
+  r=>mcq(r, {ask:'The feed is 5 mg/mL and K<sub>d</sub> is 0.2 mg/mL. You double the feed to 10 mg/mL. What happens to the equilibrium capacity?',
+    right:'It barely moves \u2014 the sites were already almost full',
+    wrong:['It roughly doubles','It roughly halves','It falls, because the sites get crowded'],
+    why:'Occupancy goes from 5/5.2 = 96.2% to 10/10.2 = 98.0%. Once C is far above K<sub>d</sub> the isotherm is flat, so a more concentrated harvest does not buy capacity. It buys something else, though: fewer litres to pump, so a shorter load.'}),
+  r=>dirq(r, {ask:'A process change dilutes the harvest from 5 mg/mL to 0.1 mg/mL, below K<sub>d</sub>. What happens to the equilibrium capacity of the resin?',
+    right:'It goes down',
+    why:'Below K<sub>d</sub> the isotherm is in its straight-line region, where q* \u2248 (q<sub>max</sub>/K<sub>d</sub>) C. Halve the feed there and you really do halve the capacity. A dilute feed wastes resin \u2014 another reason harvest steps try not to dilute.'}),
+]},
+
+/* ---------- b4: units bridge ---------- */
+{id:'b4-convert', unit:'b4', label:'nM and mg/mL for a 150 kDa protein', gens:[
+  r=>{ const c=rnd(r,0.05,5,0.05);
+    return numq({ask:'An IgG solution is '+N(fmt(c)+' mg/mL')+'. Antibody is about 150 kDa. What is that in nM?',
+      answer:mgmlToNM(c), unit:'nM', tol:0.03,
+      hint:'mg/mL is the same as g/L. Divide by 150,000 g/mol for mol/L, then &times; 10\u2079 for nM.',
+      why:fmt(c)+' g/L &divide; 150,000 g/mol = '+fmt(c/MW_IGG,3)+' mol/L = <span class="mono">'+fmt(mgmlToNM(c))+' nM</span>. Worth memorising: <b>1 mg/mL of IgG \u2248 6,670 nM</b>.'});},
+  r=>{ const n=rnd(r,20,3000,20);
+    return numq({ask:'A paper quotes a protein A K<sub>d</sub> of '+N(fmt(n)+' nM')+'. What is that in mg/mL of IgG?',
+      answer:nmToMgml(n), unit:'mg/mL', tol:0.03,
+      hint:'nM \u2192 mol/L is &times;10\u207b\u2079, then &times; 150,000 g/mol.',
+      why:fmt(n)+' &times; 10\u207b\u2079 mol/L &times; 150,000 g/mol = <span class="mono">'+fmt(nmToMgml(n),3)+' g/L</span>, i.e. mg/mL. Published single-site values of 36\u2013181 nM (Sheth 2009) come out at 0.005\u20130.027 mg/mL \u2014 far tighter than the 0.2 mg/mL a whole-resin isotherm fit gives.'});},
+]},
+{id:'b4-why', unit:'b4', label:'Comparing numbers across unit systems', gens:[
+  r=>mcq(r, {ask:'A thesis gives protein A\u2019s K<sub>d</sub> as about 100 nM; a resin data sheet fits K<sub>d</sub> = 0.2 mg/mL. Are these the same claim?',
+    right:'No \u2014 0.2 mg/mL is about 1,300 nM, so the data-sheet fit is much weaker binding than the single-site value',
+    wrong:['Yes, they are the same number in different units','No \u2014 nM measures binding strength and mg/mL measures concentration','Yes, if the antibody is exactly 150 kDa'],
+    why:'Converting first is the whole point: 0.2 mg/mL \u2248 1,330 nM, roughly ten times looser than 100 nM. Both can be honest. A whole-resin isotherm lumps together crowding, pore access and a mix of site strengths, so it reports an <i>effective</i> K<sub>d</sub>, not the strength of one protein A domain. Converting units is how you notice the discrepancy worth asking about.'}),
+  r=>mcq(r, {ask:'Why can you not convert a protein concentration between mg/mL and nM without knowing what the protein is?',
+    right:'Molar units count molecules, so you need the molecular weight to get from mass to number',
+    wrong:['Because nM only applies to small molecules','Because proteins are not fully dissolved','Because mg/mL depends on temperature'],
+    why:'1 mg/mL of a 15 kDa protein holds ten times as many molecules as 1 mg/mL of a 150 kDa one. Binding happens molecule to molecule, so anything about binding belongs in molar units; anything about plant capacity ends up in mass units. You will keep crossing between the two.'}),
+]},
+
+/* ---------- b5: the column ---------- */
+{id:'b5-rt', unit:'b5', label:'Residence time from flow', gens:[
+  r=>{ const V=rnd(r,100,1000,50), rt=rnd(r,2,10,1), flow=V/rt;
+    return numq({ask:'A '+N(fmt(V)+' mL')+' column is run at '+N(fmt(flow)+' mL/min')+'. What is the residence time?',
+      answer:residenceTime(V,flow), unit:'minutes', tol:0.03,
+      hint:'Residence time = column volume &divide; flow rate.',
+      why:fmt(V)+' mL &divide; '+fmt(flow)+' mL/min = <span class="mono">'+fmt(rt)+' min</span>. That is how long a parcel of liquid spends inside the bed \u2014 which is all the time the antibody gets to find a site.'});},
+  r=>{ const V=rnd(r,100,1000,50), rt=rnd(r,2,10,1);
+    return numq({ask:'You want a '+N(rt+' min')+' residence time on a '+N(fmt(V)+' mL')+' column. What flow rate do you set?',
+      answer:V/rt, unit:'mL/min', tol:0.03,
+      hint:'Rearrange: flow = volume &divide; residence time.',
+      why:fmt(V)+' &divide; '+rt+' = <span class="mono">'+fmt(V/rt)+' mL/min</span>.'});},
+]},
+{id:'b5-load', unit:'b5', label:'How long a load takes', gens:[
+  r=>{ const rt=rnd(r,2,10,0.5), cv=rnd(r,8,25,1);
+    return numq({ask:'At a residence time of '+N(fmt(rt)+' min')+', how long does it take to pump '+N(cv+' column volumes')+' of feed through?',
+      answer:cv*rt, unit:'minutes', tol:0.02,
+      hint:'One column volume takes one residence time to pass.',
+      why:cv+' CV &times; '+fmt(rt)+' min/CV = <span class="mono">'+fmt(cv*rt)+' min</span> ('+fmt(cv*rt/60)+' h). Column volumes are the natural clock for a column: the same CV number means the same thing on a 1 mL lab column and a 100 L plant column.'});},
+  r=>dirq(r, {ask:'You double the flow rate through the same column. What happens to the residence time?',
+    right:'It goes down',
+    why:'Residence time is volume &divide; flow, so doubling the flow halves it. Everything interesting in the next lessons follows from that: less time inside the bed means less time for antibody to diffuse into a bead.'}),
+]},
+
+/* ---------- b6: breakthrough ---------- */
+{id:'b6-shock', unit:'b6', label:'The ideal breakthrough point', gens:[
+  r=>{ const qmax=rnd(r,50,100,5), Kd=0.2, C0=rnd(r,1,8,0.5), eps=REF.epsB;
+    const p={qmax, Kd, C0, epsB:eps}, cv=shockCV(p), q=langmuir(C0,qmax,Kd);
+    return numq({ask:'Equilibrium capacity is '+N(fmt(q)+' mg/mL')+' of bed, the feed is '+N(fmt(C0)+' mg/mL')+', and '+N(fmt(eps))+' of the bed volume is liquid between the beads. If binding were instant and the column perfect, after how many column volumes would antibody first show up at the outlet?',
+      answer:cv, unit:'column volumes', tol:0.03,
+      hint:'You must fill the resin (q*/C\u2080 column volumes of feed) and also fill the liquid space (\u03b5<sub>B</sub> column volumes).',
+      why:'\u03b5<sub>B</sub> + q*/C\u2080 = '+fmt(eps)+' + '+fmt(q)+'/'+fmt(C0)+' = <span class="mono">'+fmt(cv)+' CV</span>. This is the perfect-world answer, and it is the ceiling nothing can beat. Everything real \u2014 slow diffusion into beads, mixing along the column \u2014 only ever takes you below it.'});},
+  r=>dirq(r, {ask:'The harvest arrives more dilute than usual (lower C\u2080), with the resin nearly saturated either way. What happens to the number of <i>column volumes</i> you can load before breakthrough?',
+    right:'It goes up',
+    why:'q*/C\u2080 is column volumes of feed per volume of bed. If q* barely changes but C\u2080 halves, you can push twice as many column volumes through \u2014 the same grams of antibody, carried in twice the liquid, taking twice as long. Dilute feeds cost you time, not capacity.'}),
+]},
+{id:'b6-smear', unit:'b6', label:'Why the front smears', gens:[
+  r=>mcq(r, {ask:'Real breakthrough is an S-shaped curve, not a cliff. What is the main reason on a protein A column?',
+    right:'Antibody has to diffuse into the pores of each bead, so beads are still filling when liquid has already passed them',
+    wrong:['The pump delivers in pulses','The antibody falls apart in the column','The resin loses capacity as it is used'],
+    why:'A bead is about 85 µm across and full of pores. Antibody takes minutes to work its way in. Liquid leaving a bead that is not yet full still carries antibody, so a little leaks out long before the column as a whole is loaded. Axial mixing adds to it, but pore diffusion dominates here.'}),
+  r=>dirq(r, {ask:'A supplier offers the same chemistry on beads half the diameter. What happens to the sharpness of the breakthrough front?',
+    right:'It goes up',
+    why:'The soak-in rate constant goes as 1/R<sub>p</sub>\u00b2, so halving the diameter makes antibody reach the middle about four times faster. Sharper front, more of the capacity used. The catch is pressure drop: small beads pack tight and the column can only be run so fast before it crushes.'}),
+]},
+
+/* ---------- b7: DBC and utilisation ---------- */
+{id:'b7-def', unit:'b7', label:'What DBC10 means', gens:[
+  r=>mcq(r, {ask:'DBC<sub>10</sub> is the amount loaded by the moment when...',
+    right:'the outlet concentration reaches 10% of the feed concentration',
+    wrong:['10% of the binding sites are full','10% of the antibody loaded has been lost in total','the column has used 10% of its working life'],
+    why:'It is a line you draw on the outlet trace. Choosing 10% is a judgement about how much antibody you are willing to see in the waste while the column is loading \u2014 not a property of the resin. Some sites use 1%, some 5%.'}),
+  r=>mcq(r, {ask:'Why quote a <i>dynamic</i> binding capacity at all, when the isotherm already gives an equilibrium capacity?',
+    right:'Because at a real flow rate you must stop loading before the resin is anywhere near equilibrium',
+    wrong:['Because the isotherm is usually wrong','Because dynamic capacity is always higher','Because equilibrium capacity depends on pH'],
+    why:'Equilibrium capacity is what the resin would hold given forever. Dynamic capacity is what you actually get at the flow rate you run, stopping at a breakthrough you can live with. The gap between the two is money, and shrinking it is most of column design.'}),
+]},
+{id:'b7-util', unit:'b7', label:'Capacity actually used', gens:[
+  r=>{ const q=rnd(r,50,100,5), dbc=+(q*rnd(r,0.5,0.92,0.01)).toFixed(2);
+    return numq({ask:'Equilibrium capacity is '+N(fmt(q)+' mg/mL')+' and the measured DBC<sub>10</sub> is '+N(fmt(dbc)+' mg/mL')+'. What percentage of the resin\u2019s capacity are you using?',
+      answer:100*dbc/q, unit:'%', tol:0.02,
+      hint:'DBC &divide; equilibrium capacity, as a percentage.',
+      why:fmt(dbc)+'/'+fmt(q)+' = <span class="mono">'+fmt(100*dbc/q)+'%</span>. The rest is capacity you paid for and left in the column. Protein A resin runs into the thousands per litre, so a few points of utilisation is a real number on a budget.'});},
+  r=>{ const C0=rnd(r,1,8,0.5), cv=rnd(r,6,20,0.5), eps=REF.epsB;
+    return numq({ask:'The outlet hits 10% of the feed after '+N(fmt(cv)+' column volumes')+' at a feed of '+N(fmt(C0)+' mg/mL')+'. Taking the liquid holdup as '+N(fmt(eps)+' CV')+', what is DBC<sub>10</sub> in mg per mL of bed?',
+      answer:dbcFromCV(C0,cv,eps), unit:'mg/mL', tol:0.03,
+      hint:'Antibody loaded is C\u2080 &times; CV. Subtract the holdup that is only sitting in the liquid, not bound.',
+      why:'C\u2080 (CV \u2212 \u03b5<sub>B</sub>) = '+fmt(C0)+' &times; ('+fmt(cv)+' \u2212 '+fmt(eps)+') = <span class="mono">'+fmt(dbcFromCV(C0,cv,eps))+' mg/mL</span>. The holdup correction is small but it is the difference between "loaded" and "bound".'});},
+]},
+
+/* ---------- b8: speed against capacity ---------- */
+{id:'b8-tradeoff', unit:'b8', label:'The speed/capacity trade', gens:[
+  r=>dirq(r, {ask:'You cut the residence time from 6 min to 2.4 min to get through the harvest faster. What happens to DBC<sub>10</sub>?',
+    right:'It goes down',
+    why:'Less time in the bed means beads near the outlet are less full when antibody starts slipping past, so you must stop sooner. Cytiva\u2019s own figures show it: MabSelect SuRe gives about 50 mg/mL at 6 min and about 35 mg/mL at 2.4 min.'}),
+  r=>mcq(r, {ask:'Running faster costs capacity. When is the fast way still the right call?',
+    right:'When antibody per hour matters more than antibody per litre of resin \u2014 more cycles a day can beat a fuller column',
+    wrong:['Never \u2014 capacity is what you paid for','Always \u2014 time is the only cost that matters','Only when the harvest is unusually dilute'],
+    why:'Both sides are real money. Resin is capital you reuse for a hundred cycles; the facility clock is the thing you cannot buy more of. Which wins depends on whether your plant is short of resin or short of time. There is no universal right residence time, which is why the capture page gives you a slider rather than a number.'}),
+]},
+{id:'b8-ktau', unit:'b8', label:'The number that sets sharpness', gens:[
+  r=>{ const k=+(rnd(r,0.5,5,0.1)*1e-3).toFixed(6), rt=rnd(r,1,10,0.5);
+    return numq({ask:'The soak-in rate constant is '+N(fmt(k*1000)+' \u00d7 10\u207b\u00b3 per second')+' and the residence time is '+N(fmt(rt)+' min')+'. What is the dimensionless group k\u03c4?',
+      answer:k*rt*60, unit:'(no units)', tol:0.03,
+      hint:'\u03c4 must be in seconds for the units to cancel.',
+      why:'\u03c4 = '+fmt(rt)+' min = '+fmt(rt*60)+' s, so k\u03c4 = '+fmt(k*1000)+'\u00d710\u207b\u00b3 &times; '+fmt(rt*60)+' = <span class="mono">'+fmt(k*rt*60)+'</span>. Read it as "how many soak-in times fit into one pass through the column". Large k\u03c4 (tens) means beads keep up and the front is sharp; around 1 or less means a badly smeared front and poor utilisation.'});},
+  r=>mcq(r, {ask:'Two columns have the same chemistry. Column A runs at k\u03c4 = 30, column B at k\u03c4 = 2. What differs?',
+    right:'B has a much more smeared breakthrough front and uses less of its capacity',
+    wrong:['B has a higher equilibrium capacity','A will foul faster','B runs at lower pressure for the same flow'],
+    why:'k\u03c4 compares how fast beads fill against how fast liquid passes. At 30 the beads keep up and breakthrough is nearly the ideal cliff. At 2 antibody is leaking out while most of the bed is still half empty. Equilibrium capacity is a property of the resin and is untouched by either.'}),
+]},
+
+/* ---------- b9: elution ---------- */
+{id:'b9-ph', unit:'b9', label:'Why low pH releases the antibody', gens:[
+  r=>mcq(r, {ask:'Why does pH 3.5 break the protein A grip when pH 7 does not?',
+    right:'Histidines in the contact patch pick up protons, gaining charge and losing the fit',
+    wrong:['The antibody unfolds completely','The resin backbone dissolves','Protons physically wash the antibody off the bead'],
+    why:'Histidine\u2019s side chain has a pK<sub>a</sub> near 6, so it is mostly uncharged at pH 7 and mostly protonated by pH 4. Several of them sit right in the Fc / protein A interface, which you can see highlighted on the capture page. Add charge where two surfaces were packed together and the interaction falls apart.'}),
+  r=>mcq(r, {ask:'Why does the eluted antibody come off far more concentrated than the feed that went in?',
+    right:'Antibody collected over many column volumes of load comes off in a couple of column volumes',
+    wrong:['Low pH makes the protein more soluble','Water is left behind in the resin','The pump runs more slowly during elution'],
+    why:'You load maybe 15 CV of 5 mg/mL harvest and strip it into 2\u20133 CV of elution buffer \u2014 a concentration step for free. The price is that antibody now sits at pH 3.5, where some of it aggregates, so elution is immediately neutralised. That low-pH hold is also the viral inactivation step: a problem turned into a process.'}),
+]},
+{id:'b9-hold', unit:'b9', label:'Reading the protonation curve', gens:[
+  r=>{ const pH=rnd(r,3,8,0.5), f=protonated(pH,REF.hisPKa);
+    return numq({ask:'Taking a histidine side chain\u2019s pK<sub>a</sub> as 6.0, what percentage of those side chains carry their proton at pH '+N(fmt(pH))+'?',
+      answer:100*f, unit:'%', tol:0.03,
+      hint:'Fraction protonated = 1/(1 + 10<sup>(pH \u2212 pK\u2090)</sup>).',
+      why:'1/(1+10^('+fmt(pH)+'\u22126.0)) = <span class="mono">'+fmt(100*f)+'%</span>. Each pH unit below the pK<sub>a</sub> takes you another factor of ten towards fully protonated, which is why elution buffers sit a good two units below, not just at the pK<sub>a</sub>.'});},
+  r=>dirq(r, {ask:'The elution buffer drifts from pH 3.5 up to pH 5.0. What happens to the fraction of histidines carrying a proton?',
+    right:'It goes down',
+    why:'At pH 3.5, 1/(1+10^(-2.5)) = 99.7% protonated. At pH 5.0 it is 90.9%. Still high, but the elution gets less efficient and antibody starts to tail off the column rather than coming off in a tight peak \u2014 a classic cause of a bad elution profile.'}),
+]},
+];
+
+/* =======================================================================
+   4. The units: what you read, what you play with, what you get asked.
+   Order in this array is the order of the ladder.
+   ======================================================================= */
+const TRACKS = {
+  up:{id:'up', name:'Upstream: the bioreactor', page:'bioreactor.html'},
+  dp:{id:'dp', name:'Capture: the protein A column', page:'protein-a-capture.html'},
+  rv:{id:'rv', name:'Review checkpoints', page:''},
+};
+
+function sliderVals(w){
+  const v={}; (w.sliders||[]).forEach(s=>v[s.id]=s.init); return v;
+}
+
+const UNITS = [
+
+{id:'a1', track:'up', title:'What the cells are actually doing', needs:[],
+ one:'Antibody comes from cells, one molecule at a time. Everything else is bookkeeping.',
+ recall:'Before you read: a cell makes antibody at some rate. What three numbers would you need to turn that rate into a titer in g/L?',
+ idea:[
+  'A bioreactor is a tank of <b>CHO cells</b> &mdash; Chinese hamster ovary cells, the workhorse of antibody manufacturing. Each one has been engineered to build your antibody and push it out into the broth. The broth is what you harvest. The cells are thrown away.',
+  'How much one cell makes is called <b>specific productivity</b>, written q<sub>p</sub>, in picograms per cell per day. A picogram is 10<sup>-12</sup> g, which sounds like nothing until you count the cells.',
+  'Titer &mdash; grams of antibody per litre of broth &mdash; is then roughly q<sub>p</sub> multiplied by how many cells you have, multiplied by how long you keep them. That product is the only thing a bioreactor is for, and it is why so much effort goes into keeping cells alive an extra day rather than making them grow faster.',
+  'Slide the sliders below and watch which one moves the titer most. Then remember the shape of that answer: it comes back in every lesson on this track.',
+ ],
+ widget:{
+  title:'Cells, time and titer', hint:'cells &times; days &times; rate',
+  sliders:[
+   {id:'qp', label:'Antibody per cell', min:5, max:60, step:1, init:20, unit:'pg/cell/day'},
+   {id:'X', label:'Average cell density', min:2, max:25, step:0.5, init:8, unit:'\u00d7 10\u2076 cells/mL'},
+   {id:'days', label:'Days of production', min:2, max:14, step:1, init:7, unit:'days'},
+  ],
+  compute:v=>{
+   const titer=titerFromQp(v.qp, v.X, v.days);
+   return {tiles:[
+     {k:'Titer', v:fmt(titer), u:'g/L', hero:true, d:'typical CHO batch is about 1 g/L (Kunert 2016)'},
+     {k:'Antibody molecules per cell', v:fmt(moleculesPerSec(v.qp)), u:'per second', d:'assembled, folded and exported'},
+     {k:'From a 2,000 L batch', v:fmt(titer*2000/1000), u:'kg', d:'before any purification losses'},
+   ]};
+  }},
+ concepts:['a1-units','a1-titer','a1-dir']},
+
+{id:'a2', track:'up', title:'Growth: doubling time and \u03bc', needs:['a1'],
+ one:'Cell number is set by one rate constant, and the arithmetic is powers of two.',
+ recall:'Before you read: cells double every 20 hours. Roughly how many cells will one cell have become after three days \u2014 ten, a hundred, or a thousand?',
+ idea:[
+  'Cells divide. Each one becomes two, those become four, and so on. Left alone, cell number follows <b>exponential growth</b>: the increase each hour is proportional to how many cells are already there.',
+  'Two ways of saying the same thing. The <b>doubling time</b> t<sub>d</sub> is how long it takes for the population to double &mdash; about 20 h for CHO cells (Ihling 2021). The <b>specific growth rate</b> \u03bc is the fraction the population grows by each hour. They are tied together by:',
+  '<div class="eq">\u03bc = ln 2 / t<sub>d</sub> &nbsp;&nbsp;&nbsp; t<sub>d</sub> = ln 2 / \u03bc &nbsp;&nbsp;&nbsp; (ln 2 = 0.693)</div>',
+  'Papers use \u03bc because it drops straight into the equations. People in a lab say doubling time because you can picture it. Get fluent at flipping between them &mdash; you will be reading both for the rest of this course.',
+  'The plot below is pure exponential growth with nothing holding it back. Push the doubling time down and look at where the curve ends up. Those numbers are absurd, and no bioreactor behaves that way. The next two lessons are about why.',
+ ],
+ widget:{
+  title:'Growth with nothing in the way', hint:'exponential, no limits yet',
+  sliders:[
+   {id:'td', label:'Doubling time', min:12, max:40, step:0.5, init:20, unit:'hours'},
+   {id:'hours', label:'Time elapsed', min:12, max:168, step:6, init:96, unit:'hours'},
+   {id:'X0', label:'Seed density', min:0.2, max:2, step:0.1, init:0.5, unit:'\u00d7 10\u2076 cells/mL'},
+  ],
+  plot:{x:{label:'hours'}, y:{label:'\u00d7 10\u2076 cells/mL'}},
+  compute:v=>{
+   const f=t=>v.X0*Math.pow(2, t/v.td);
+   const pts=[]; for(let i=0;i<=120;i++){ const t=v.hours*i/120; pts.push([t, f(t)]); }
+   const end=f(v.hours);
+   return {
+    series:[{pts, cls:'s-main', label:'cells'}],
+    xMax:v.hours, yMax:end*1.08, marker:[v.hours, end],
+    tiles:[
+     {k:'Growth rate \u03bc', v:fmt(muFromTd(v.td),3), u:'per hour'},
+     {k:'Doublings', v:fmt(v.hours/v.td), u:'in '+fmt(v.hours)+' h'},
+     {k:'Final density', v:fmt(end), u:'\u00d7 10\u2076/mL', hero:true, d:fmt(end/v.X0)+'\u00d7 the seed \u2014 real cultures peak near 3\u201320'},
+    ]};
+  }},
+ concepts:['a2-td','a2-doublings','a2-dir']},
+
+{id:'a3', track:'up', title:'Food: the Monod curve', needs:['a2'],
+ one:'Growth slows when food runs low, and the shape of that slowdown explains the crash.',
+ recall:'Before you read: glucose falls through a batch. Would you expect the growth rate to fall smoothly with it, or stay flat and then drop off a cliff?',
+ idea:[
+  'Cells eat glucose. When there is plenty, they grow at their top speed \u03bc<sub>max</sub>. When it gets scarce, they slow down. <b>Jacques Monod</b> wrote the standard description of that in 1949, and it is still what everyone uses:',
+  '<div class="eq">\u03bc = \u03bc<sub>max</sub> &middot; S / (K<sub>s</sub> + S)</div>',
+  'S is the glucose concentration in g/L. <b>K<sub>s</sub></b> is the <i>half-saturation constant</i>: the concentration at which the cells run at half speed. Put S = K<sub>s</sub> into the formula and you get \u03bc<sub>max</sub>/2 &mdash; that is the whole definition.',
+  'The important part is how small K<sub>s</sub> is. For CHO cells on glucose it is around 0.1 g/L, and a batch starts at 4\u20135 g/L. So the factor S/(K<sub>s</sub>+S) sits at 0.98 for almost the entire run and only collapses in the last hours. A gentle-looking curve behaves like a cliff when you are far out on its flat part.',
+  'That is the answer to the question above, and it is why a batch looks fine right up until it does not. Drag K<sub>s</sub> up and watch the cliff turn into a slope.',
+ ],
+ widget:{
+  title:'How much food it takes to grow at full speed', hint:'move K\u209b and watch the shape change',
+  sliders:[
+   {id:'Ks', label:'K\u209b, half-saturation', min:0.02, max:2, step:0.02, init:0.1, unit:'g/L glucose'},
+   {id:'S', label:'Glucose right now', min:0.02, max:5, step:0.02, init:4.5, unit:'g/L'},
+   {id:'td', label:'Fastest doubling time', min:14, max:36, step:0.5, init:20, unit:'hours'},
+  ],
+  plot:{x:{label:'glucose, g/L'}, y:{label:'fraction of \u03bc\u2098\u2090\u2093'}},
+  compute:v=>{
+   const f=S=>S/(v.Ks+S);
+   const pts=[]; for(let i=0;i<=160;i++){ const S=5*i/160; pts.push([S, f(S)]); }
+   const frac=f(v.S), mu=muFromTd(v.td)*frac;
+   return {
+    series:[{pts, cls:'s-main', label:'\u03bc / \u03bc\u2098\u2090\u2093'}],
+    xMax:5, yMax:1.05, marker:[v.S, frac],
+    refLines:[{y:0.5, label:'half speed'}],
+    tiles:[
+     {k:'Running at', v:fmt(100*frac), u:'% of top speed', hero:true},
+     {k:'Growth rate now', v:fmt(mu,3), u:'per hour'},
+     {k:'Doubling time now', v:frac>0?fmt(doublingTime(mu)):'\u2014', u:'hours', d:'against '+fmt(v.td)+' h at full speed'},
+    ]};
+  }},
+ concepts:['a3-half','a3-num','a3-shape']},
+
+{id:'a4', track:'up', title:'Air: supply against demand', needs:['a3'],
+ one:'Oxygen is the limit you hit first at scale, because the broth holds so little of it.',
+ recall:'Before you read: water at 37 \u00b0C in contact with air holds about 0.21 mmol of oxygen per litre. A dense culture burns a few mmol per litre every hour. How long would the dissolved oxygen last if the bubbles stopped?',
+ idea:[
+  'The answer to that question is <b>a few minutes</b>. Oxygen is not stored in a bioreactor; it is delivered continuously, and if delivery stops the culture suffocates almost at once. That single fact drives the design of large bioreactors.',
+  'Two rates have to be compared. <b>Demand</b>, the oxygen uptake rate, is the per-cell appetite times the number of cells:',
+  '<div class="eq">OUR = q<sub>O2</sub> &middot; X &nbsp;&nbsp;&nbsp; CHO: q<sub>O2</sub> \u2248 2\u20138 \u00d7 10<sup>-10</sup> mmol/cell/h</div>',
+  '<b>Supply</b>, the oxygen transfer rate, is set by how vigorously you stir and sparge and by how far the broth is from saturation:',
+  '<div class="eq">OTR = k<sub>L</sub>a &middot; (C* \u2212 C)</div>',
+  'C* is the most the liquid can hold at saturation, about 0.21 mM in air at 37 \u00b0C. C is what it holds now. <b>k<sub>L</sub>a</b> is the transfer coefficient, in per hour: bigger stirrer, finer bubbles, bigger k<sub>L</sub>a. Notice that the gap C* \u2212 C does the driving, so a broth near saturation takes up oxygen <i>slowly</i>.',
+  'Set C to zero and you get the best the vessel can possibly do, k<sub>L</sub>a &times; C*. Divide that by what one cell needs and you have a hard ceiling on cell density that no cell line can talk its way out of:',
+  '<div class="eq">X<sub>max</sub> = k<sub>L</sub>a &middot; C* / q<sub>O2</sub></div>',
+  'In the plot, demand climbs with cell density and supply is flat. Where they cross is your ceiling.',
+ ],
+ widget:{
+  title:'Where demand meets supply', hint:'the crossing is the cell density the air can feed',
+  sliders:[
+   {id:'kLa', label:'k\u2097a, oxygen transfer', min:1, max:40, step:0.5, init:10, unit:'per hour'},
+   {id:'qO2', label:'O\u2082 use per cell', min:2, max:8, step:0.1, init:4, unit:'\u00d7 10\u207b\u00b9\u2070 mmol/cell/h'},
+  ],
+  plot:{x:{label:'\u00d7 10\u2076 cells/mL'}, y:{label:'mmol O\u2082 / L / h'}},
+  compute:v=>{
+   const q=v.qO2*1e-10, supply=v.kLa*REF.Cstar, ceil=cellCeiling(v.kLa, REF.Cstar, q);
+   const xMax=Math.max(ceil*1.6, 5);
+   const dem=[], sup=[];
+   for(let i=0;i<=80;i++){ const X=xMax*i/80; dem.push([X, our(q,X)]); sup.push([X, supply]); }
+   return {
+    series:[{pts:dem, cls:'s-main', label:'demand (OUR)'}, {pts:sup, cls:'s-alt', label:'best supply (k\u2097a \u00d7 C*)'}],
+    xMax, yMax:supply*1.6, marker:[ceil, supply],
+    tiles:[
+     {k:'Cell ceiling from oxygen', v:fmt(ceil), u:'\u00d7 10\u2076/mL', hero:true, d:'above this, DO hits the floor and growth is throttled'},
+     {k:'Best possible supply', v:fmt(supply), u:'mmol/L/h', d:'with the broth at zero oxygen'},
+     {k:'If the bubbles stopped', v:fmt(60*REF.Cstar/Math.max(1e-9,our(q,ceil))), u:'minutes of O\u2082 left', d:'at the ceiling density'},
+    ]};
+  }},
+ concepts:['a4-ceiling','a4-driving','a4-balance']},
+
+{id:'a5', track:'up', title:'Two ceilings, and which one bites', needs:['a4'],
+ one:'Food and air each cap the culture. Only the lower cap matters.',
+ recall:'Before you read: you have worked out that the glucose could build 6 million cells/mL and the bubbles could feed 4 million. What is the culture going to do?',
+ idea:[
+  'Glucose gets turned into cells at some efficiency: the <b>yield</b> Y<sub>X/S</sub>, in millions of cells per mL per g/L of glucose eaten. For CHO in flasks it is roughly 0.7\u20132.8 (L&oacute;pez-Meza 2016). Multiply by the starting glucose and you have a budget:',
+  '<div class="eq">cells the food can build = Y<sub>X/S</sub> &middot; S<sub>0</sub></div>',
+  'You already have the other budget from the last lesson: k<sub>L</sub>a C*/q<sub>O2</sub>, the cells the air can feed. Two numbers, in the same units, from completely different physics.',
+  'A culture is held back by whichever is <b>lower</b>, like a production line waiting on its slowest machine. Raising the other one buys nothing at all. That is an easy and expensive mistake &mdash; ordering richer medium when the real problem is the sparger.',
+  'There is a difference in how they fail, though, and it matters. Oxygen limitation is a <i>ceiling</i>: the culture sits under it and keeps going. Glucose limitation is an <i>ending</i>: once the sugar is gone, growth stops, the death rate climbs, and the titer curve flattens. That is what the slider below shows.',
+  'Fed-batch exists to deal with exactly this: instead of putting all the sugar in at the start, you drip it in, so you never hit the food wall. It is how modern processes get to 5 g/L instead of 1.',
+ ],
+ widget:{
+  title:'Which budget runs out first', hint:'both in millions of cells per mL',
+  sliders:[
+   {id:'S0', label:'Starting glucose', min:1, max:10, step:0.1, init:4.5, unit:'g/L'},
+   {id:'Y', label:'Yield Y\u2093/\u209b', min:0.5, max:3, step:0.05, init:1.0, unit:'\u00d710\u2076 cells/mL per g/L'},
+   {id:'kLa', label:'k\u2097a, oxygen transfer', min:1, max:40, step:0.5, init:10, unit:'per hour'},
+  ],
+  compute:v=>{
+   const food=cellsFromGlucose(v.Y, v.S0), air=cellCeiling(v.kLa, REF.Cstar, 4e-10);
+   const mx=Math.max(food, air), tie=Math.abs(food-air)/mx<0.08;
+   return {
+    bars:[
+     {label:'Cells the glucose can build', value:food, max:mx, unit:'\u00d710\u2076/mL', cls:food<=air?'':'alt'},
+     {label:'Cells the air can feed', value:air, max:mx, unit:'\u00d710\u2076/mL', cls:air<food?'':'alt'},
+    ],
+    tiles:[
+     {k:'Limited by', v:tie?'a tie':(food<air?'food':'air'), hero:true, d:tie?'both run out together':'raising the other one buys you nothing'},
+     {k:'Headroom on the other', v:fmt(mx/Math.min(food,air),2), u:'\u00d7 spare', d:'capacity you are paying for and not using'},
+    ]};
+  }},
+ concepts:['a5-yield','a5-limiting']},
+
+{id:'R1', track:'rv', kind:'review', title:'Review: the whole bioreactor', needs:['a5'],
+ covers:['a1','a2','a3','a4','a5'], n:8,
+ one:'Mixed questions from all five upstream lessons. No new ideas.',
+ idea:[
+  'This is the first loop back. Everything here comes from lessons you have already passed, shuffled together and with fresh numbers.',
+  'Mixing topics up like this feels harder than drilling one at a time, and that is the point: when the questions arrive in a jumble you have to work out <i>which</i> idea applies before you can use it, which is the part you actually need in an exam or a plant.',
+  'Anything you get wrong goes back into the review queue and will come round again.',
+ ]},
+
+{id:'b1', track:'dp', title:'Why protein A works at all', needs:['R1'],
+ one:'One sticky patch, shared by every IgG, and nothing else in the broth has it.',
+ recall:'Before you read: your harvest is maybe 2% antibody and 98% other protein. How would you fish out just the antibody, in one step?',
+ idea:[
+  'Protein A is a surface protein from <i>Staphylococcus aureus</i>. The bacterium uses it to coat itself in antibodies the wrong way round, as a disguise. We use it because of what that means: it grabs the <b>Fc stem</b> of an IgG, the bottom of the Y, and leaves the Fab arms alone.',
+  '<div style="margin:14px 0"><svg viewBox="0 0 260 128" width="100%" height="128" aria-label="Diagram of an IgG antibody with Fab arms and the Fc stem, and protein A bound to the Fc"><g fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"><path d="M70 22 L104 62" stroke="var(--mol-fc)"/><path d="M138 22 L104 62" stroke="var(--mol-fc)"/><path d="M104 62 L104 104" stroke="var(--mol-if)" opacity=".85"/></g><circle cx="146" cy="86" r="15" fill="var(--mol-pa)" opacity=".9"/><text x="146" y="90" text-anchor="middle" font-size="10" font-family="Saira" fill="#fff">pA</text><g font-family="Saira" font-size="11" fill="var(--muted)"><text x="52" y="16">Fab</text><text x="140" y="16">Fab</text><text x="112" y="100">Fc stem</text><text x="168" y="90">protein A</text></g><text x="52" y="122" font-family="Saira" font-size="10.5" fill="var(--muted)">antigen binds here \u2014 different for every antibody</text></svg></div>',
+  'Every IgG1 has the same Fc. The Fab tips are different for every antibody ever made &mdash; that is what they are for. Binding the shared part is what turns protein A into a <b>platform</b>: one resin, one method, one set of buffers, reused for drug after drug. Changing a step in a licensed process costs years, so platforms are worth a great deal.',
+  'This is <b>affinity chromatography</b>: the resin is chemically picky rather than sorting by size or charge. Host-cell proteins have no Fc, so they flow past and out to waste while the antibody stays. One step typically takes you from a few percent antibody to over 95% pure.',
+  'Open the capture page to see the real thing: PDB 1FC2 is a crystal structure of an Fc fragment with protein A\u2019s B domain stuck to it, and the page works out the contact residues itself rather than taking anyone\u2019s word for them.',
+ ],
+ concepts:['b1-binds','b1-pass']},
+
+{id:'b2', track:'dp', title:'Capacity, and the units it hides in', needs:['b1'],
+ one:'Capacity is per mL of packed resin. Read that unit wrong and every later number is wrong.',
+ recall:'Before you read: a resin is quoted at 65 mg/mL. Per mL of what? Guess before you look.',
+ idea:[
+  'A protein A column is a tube packed with porous beads, each about 85 µm across (Cytiva SuRe data file) and riddled with pores lined with protein A. The antibody has to get inside to find a site, which turns out to matter a lot later.',
+  'Capacity is quoted as <b>milligrams of antibody per millilitre of packed bed</b>. Not per mL of feed, not per bead, not per gram of resin: per mL of column you pack. About 35% of that volume is actually liquid sitting between the beads, so the figure per mL of bead material is higher. The capture page converts between the two when it works out soak-in rates.',
+  'Modern protein A resins are quoted around 65\u2013100 mg/mL (Cytiva PrismA app note). That sounds small until you notice what it does to volumes: a 1 L column holds roughly 65 g of antibody, which at a 5 g/L harvest means stripping 13 L of broth into a couple of litres of eluate.',
+  'Two unit habits worth building now. First, always finish a number with its unit attached. Second, when two quantities share a unit, ask what each is <i>per</i>. Capacity in mg/mL and feed in mg/mL look alike and are not alike, and their ratio is about to become the most useful number on this track.',
+ ],
+ widget:{
+  title:'What a column of this size swallows', hint:'the concentrating effect is half the point of the step',
+  sliders:[
+   {id:'V', label:'Packed resin volume', min:25, max:2000, step:25, init:500, unit:'mL'},
+   {id:'q', label:'Capacity', min:40, max:100, step:1, init:65, unit:'mg/mL of bed'},
+   {id:'C0', label:'Harvest titer', min:0.5, max:10, step:0.5, init:5, unit:'g/L'},
+  ],
+  compute:v=>{
+   const g=v.V*v.q/1000, L=g/v.C0;
+   return {tiles:[
+     {k:'Antibody it can hold', v:fmt(g), u:'grams', hero:true},
+     {k:'Harvest that fills it', v:fmt(L), u:'litres', d:fmt(L*1000/v.V)+' column volumes of feed'},
+     {k:'Into about 2.5 CV of eluate', v:fmt(g/(2.5*v.V/1000)), u:'g/L', d:'against '+fmt(v.C0)+' g/L going in'},
+   ]};
+  }},
+ concepts:['b2-units','b2-size']},
+
+{id:'b3', track:'dp', title:'The isotherm: how full the sites get', needs:['b2'],
+ one:'q* = q\u2098\u2090\u2093 C/(K\u2091+C). Two numbers describe a resin, and one of them is a concentration.',
+ recall:'Before you read: you have a fixed number of binding sites and a solution of antibody. If you double the antibody concentration, do you expect double the binding?',
+ idea:[
+  'Leave resin and antibody solution together long enough and they settle into a balance: some antibody stuck, some floating. The <b>Langmuir isotherm</b> describes where that balance lands:',
+  '<div class="eq">q* = q<sub>max</sub> &middot; C / (K<sub>d</sub> + C)</div>',
+  '<b>q<sub>max</sub></b> is the most the resin can hold, in mg per mL of bed &mdash; every site taken. <b>K<sub>d</sub></b> is the <i>dissociation constant</i>, the concentration at which half the sites are full. Lower K<sub>d</sub> means a tighter grip: the resin fills up from a more dilute solution.',
+  'If that shape looks familiar, it should. It is the same algebra as Monod, S/(K<sub>s</sub>+S), for the same reason: a fixed number of places and a competition to fill them. Learn one curve, recognise it in a dozen places.',
+  'The answer to the question above is <b>no</b>, and the curve says why. Far below K<sub>d</sub> the isotherm is nearly a straight line and doubling C really does double q*. Far above it, the sites are already nearly full and doubling C gains you almost nothing. A normal 5 mg/mL harvest against a K<sub>d</sub> near 0.2 mg/mL puts you right out on the flat part, at 96% occupancy, which is good news: the resin works near its best and small swings in harvest titer do not move the capacity.',
+  'Mind the units on K<sub>d</sub>. Binding papers quote it in nM; resin data sheets fit it in mg/mL. Same kind of quantity, and the next lesson is the bridge.',
+ ],
+ widget:{
+  title:'The isotherm', hint:'the dashed line is K\u2091, where the sites are half full',
+  sliders:[
+   {id:'qmax', label:'q\u2098\u2090\u2093', min:40, max:110, step:1, init:65.7, unit:'mg/mL of bed'},
+   {id:'Kd', label:'K\u2091', min:0.05, max:1.5, step:0.05, init:0.2, unit:'mg/mL'},
+   {id:'C', label:'Feed concentration', min:0.05, max:10, step:0.05, init:5, unit:'mg/mL'},
+  ],
+  plot:{x:{label:'antibody in solution, mg/mL'}, y:{label:'q*, mg/mL of bed'}},
+  compute:v=>{
+   const pts=[]; for(let i=0;i<=160;i++){ const C=10*i/160; pts.push([C, langmuir(C, v.qmax, v.Kd)]); }
+   const q=langmuir(v.C, v.qmax, v.Kd);
+   return {
+    series:[{pts, cls:'s-main', label:'q*(C)'}],
+    xMax:10, yMax:v.qmax*1.06, marker:[v.C, q],
+    vLines:[{x:v.Kd, label:'K\u2091'}],
+    tiles:[
+     {k:'Capacity at this feed', v:fmt(q), u:'mg/mL', hero:true},
+     {k:'Sites occupied', v:fmt(100*occupancy(v.C, v.Kd)), u:'%'},
+     {k:'K\u2091 in molar units', v:fmt(mgmlToNM(v.Kd)), u:'nM', d:'at 150 kDa \u2014 next lesson'},
+    ]};
+  }},
+ concepts:['b3-half','b3-num','b3-plateau']},
+
+{id:'b4', track:'dp', title:'nM or mg/mL: the same thing, twice', needs:['b3'],
+ one:'One multiplication by 150,000 separates the binding literature from the plant floor.',
+ recall:'Before you read: is 100 nM of IgG more or less concentrated than 0.1 mg/mL? Commit to an answer.',
+ idea:[
+  'Molar units count <b>molecules</b>; mass units count <b>grams</b>. Binding is molecule-to-molecule, so binding papers use nM. Plants are costed in grams, so data sheets use mg/mL. You will cross between them constantly, and the bridge is the molecular weight: about 150,000 g/mol for an IgG1.',
+  '<div class="eq">mg/mL = g/L &nbsp;&rarr;&nbsp; &divide; 150,000 g/mol &nbsp;&rarr;&nbsp; mol/L &nbsp;&rarr;&nbsp; &times; 10<sup>9</sup> &nbsp;&rarr;&nbsp; nM</div>',
+  'Worth committing to memory: <b>1 mg/mL of IgG is about 6,670 nM</b>, so 100 nM is about 0.015 mg/mL. The answer to the question above is therefore that 100 nM is the <i>more dilute</i> of the two, by about sevenfold.',
+  'Now do something useful with it. Published single-site K<sub>d</sub> values for protein A run 36\u2013181 nM (Sheth 2009), which converts to 0.005\u20130.027 mg/mL. The resin data sheet fits K<sub>d</sub> = 0.2 mg/mL, about 1,330 nM. Those disagree by roughly a factor of ten.',
+  'Both can be honest. A whole-resin isotherm fit is an <i>effective</i> constant: it absorbs crowding, slow access into pores and a spread of site strengths, and it is fitted to data across a whole column, not to one domain binding one Fc in clean buffer. Knowing which kind of number you are holding is most of reading a data sheet properly &mdash; and converting the units is how you spot that there is a question to ask.',
+ ],
+ widget:{
+  title:'Convert both ways', hint:'150 kDa IgG',
+  sliders:[
+   {id:'c', label:'Mass concentration', min:0.005, max:10, step:0.005, init:0.2, unit:'mg/mL'},
+   {id:'n', label:'Molar concentration', min:10, max:5000, step:10, init:100, unit:'nM'},
+  ],
+  compute:v=>({tiles:[
+    {k:fmt(v.c)+' mg/mL is', v:fmt(mgmlToNM(v.c)), u:'nM', hero:true},
+    {k:fmt(v.n)+' nM is', v:fmt(nmToMgml(v.n),3), u:'mg/mL', hero:true},
+    {k:'Rule of thumb', v:fmt(mgmlToNM(1)), u:'nM per mg/mL', d:'for anything about 150 kDa'},
+  ]})},
+ concepts:['b4-convert','b4-why']},
+
+{id:'b5', track:'dp', title:'The column clock: CV and residence time', needs:['b4'],
+ one:'Column volumes make a 1 mL column and a 100 L column speak the same language.',
+ recall:'Before you read: why might a chromatographer describe a load as "15 column volumes" rather than "7.5 litres"?',
+ idea:[
+  'Two pieces of bookkeeping run every column, and both are ratios rather than absolute sizes, which is exactly why they scale.',
+  'A <b>column volume</b> (CV) is the volume of packed bed. Measuring a load in CV instead of litres means the number carries over from a 1 mL screening column to the 100 L one in the plant &mdash; same CV, same behaviour. That is the answer to the question above.',
+  '<b>Residence time</b> is how long liquid spends inside the bed:',
+  '<div class="eq">\u03c4 = column volume / flow rate = L / u</div>',
+  'A "6 minute residence time" means a parcel of liquid takes six minutes to travel from inlet to outlet. That is all the time the antibody in it gets to find and enter a bead. Hold that thought: it is the hinge the next three lessons turn on.',
+  'Chromatographers also quote <b>linear velocity</b> in cm/h, which is bed height divided by residence time. It is the same information in the units a packing engineer cares about, because pressure drop goes with velocity, not with residence time.',
+ ],
+ widget:{
+  title:'Flow, time and velocity', hint:'bed height assumed to be 20 cm',
+  sliders:[
+   {id:'V', label:'Column volume', min:50, max:2000, step:50, init:500, unit:'mL'},
+   {id:'flow', label:'Flow rate', min:10, max:500, step:5, init:85, unit:'mL/min'},
+   {id:'cv', label:'Column volumes to load', min:2, max:30, step:1, init:14, unit:'CV'},
+  ],
+  compute:v=>{
+   const rt=residenceTime(v.V, v.flow);
+   return {tiles:[
+     {k:'Residence time', v:fmt(rt), u:'minutes', hero:true, d:'data sheets quote capacity at 2.4\u20136 min'},
+     {k:'Time to load '+v.cv+' CV', v:fmt(v.cv*rt/60,2), u:'hours', d:fmt(v.cv*rt)+' minutes'},
+     {k:'Linear velocity', v:fmt(REF.bedCm*60/rt), u:'cm/h', d:'20 cm bed &divide; residence time'},
+   ]};
+  }},
+ concepts:['b5-rt','b5-load']},
+
+{id:'R2', track:'rv', kind:'review', title:'Review: upstream meets capture', needs:['b5'],
+ covers:['a1','a2','a3','a4','a5','b1','b2','b3','b4','b5'], n:10,
+ one:'Ten mixed questions across both tracks so far, interleaved on purpose.',
+ idea:[
+  'Second loop back, and this time the two tracks are shuffled together. One question about oxygen transfer, the next about an isotherm, with no warning which is coming.',
+  'That jumble is deliberate. Studying one topic in a block feels smoother and sticks worse; mixing topics forces you to identify the problem before you can solve it. The feeling of difficulty here is the learning.',
+  'Two shapes should be starting to rhyme by now: S/(K<sub>s</sub>+S) and C/(K<sub>d</sub>+C). Same algebra, same story about limited places being filled.',
+ ]},
+
+{id:'b6', track:'dp', title:'Breakthrough: why a curve, not a cliff', needs:['R2'],
+ one:'The perfect column breaks through all at once. Real beads are slow, and the front smears.',
+ recall:'Before you read: a column\u2019s resin is empty at the start and full at the end. Sketch what the antibody concentration leaving the outlet does over the load.',
+ idea:[
+  'Start with the perfect case. Suppose binding were instant, every bead filled the moment liquid touched it, and nothing mixed along the column. Antibody would advance as a flat wall. Nothing at all would come out of the bottom &mdash; and then, when the wall arrived, the outlet would jump straight to the feed concentration.',
+  'You can work out when, with nothing but bookkeeping. You have to fill the resin, which takes q*/C<sub>0</sub> column volumes of feed, and you also have to fill the liquid space between the beads, which takes \u03b5<sub>B</sub> column volumes:',
+  '<div class="eq">CV<sub>ideal</sub> = \u03b5<sub>B</sub> + q* / C<sub>0</sub></div>',
+  'With q* = 63 mg/mL, a 5 mg/mL feed and \u03b5<sub>B</sub> = 0.35, that is 12.9 CV. This is the ceiling. Nothing real ever beats it; everything real falls short of it.',
+  'Now the real column. Each bead is 85 µm of porous material, and antibody gets in by <b>diffusing</b> through those pores &mdash; a process that takes minutes, not instants. So while liquid is rushing past, the beads it passes are still filling. A bead that is not yet full lets some antibody continue down the column, and a little of it reaches the outlet long before the bed as a whole is loaded.',
+  'The result is the answer to the question above: an <b>S-shaped curve</b>. Nothing, then a trace, then a rising shoulder, then the outlet climbing towards the feed. How wide that S is tells you how much capacity you are throwing away, which is the next lesson.',
+  'The sketch below draws the ideal cliff from your numbers alongside a schematic S. For the real computed curve, with the actual physics in it, open the capture page \u2014 that is what its solver is for.',
+ ],
+ widget:{
+  title:'Ideal cliff against a real front', hint:'the S here is a sketch; the capture page computes the real one',
+  sliders:[
+   {id:'qstar', label:'Equilibrium capacity q*', min:20, max:100, step:1, init:63, unit:'mg/mL of bed'},
+   {id:'C0', label:'Feed concentration', min:0.5, max:10, step:0.5, init:5, unit:'mg/mL'},
+   {id:'spread', label:'How smeared the front is', min:0.03, max:0.5, step:0.01, init:0.15, unit:'fraction of CV\u1d62\u2091\u2090\u2097'},
+  ],
+  plot:{x:{label:'column volumes loaded'}, y:{label:'outlet / feed'}},
+  compute:v=>{
+   const cv=REF.epsB + v.qstar/v.C0, xMax=cv*1.7, w=Math.max(0.02, v.spread*cv);
+   const ideal=[[0,0],[cv,0],[cv,1],[xMax,1]];
+   const real=[]; for(let i=0;i<=140;i++){ const x=xMax*i/140; real.push([x, 1/(1+Math.exp(-(x-cv*0.93)/(w/4)))]); }
+   return {
+    series:[{pts:ideal, cls:'s-ref', label:'ideal cliff'}, {pts:real, cls:'s-main', label:'smeared front (sketch)'}],
+    xMax, yMax:1.08,
+    tiles:[
+     {k:'Ideal breakthrough', v:fmt(cv), u:'column volumes', hero:true, d:'\u03b5\u0299 + q*/C\u2080, the ceiling'},
+     {k:'Antibody it would hold', v:fmt(v.qstar), u:'mg/mL of bed'},
+     {k:'At 6 min residence time', v:fmt(cv*6/60,2), u:'hours of loading'},
+    ]};
+  }},
+ concepts:['b6-shock','b6-smear']},
+
+{id:'b7', track:'dp', title:'DBC\u2081\u2080 and the capacity you waste', needs:['b6'],
+ one:'You must stop loading early, and how early decides what fraction of the resin you paid for gets used.',
+ recall:'Before you read: if you keep loading past breakthrough, antibody goes out with the waste. Why not just stop the instant any appears at all?',
+ idea:[
+  'Because "any at all" is not a number you can run a plant on. The outlet trace rises smoothly, so you pick a line and stop when you cross it. The usual line is 10% of the feed concentration, and the amount loaded by then is the <b>dynamic binding capacity</b>, DBC<sub>10</sub>.',
+  'The 10% is a judgement, not a property of the resin: it is how much antibody you are prepared to watch leave in the waste while loading. Some sites use 1%, some 5%. Quoting a DBC without its percentage and its residence time says almost nothing.',
+  'Loaded antibody per mL of bed, from the column volumes, is:',
+  '<div class="eq">DBC = C<sub>0</sub> &middot; (CV \u2212 \u03b5<sub>B</sub>)</div>',
+  'The \u03b5<sub>B</sub> takes off the antibody that is only sitting in the liquid between beads rather than bound to anything.',
+  'Then compare it with what the resin could hold at equilibrium. That ratio is <b>utilisation</b>:',
+  '<div class="eq">utilisation = DBC<sub>10</sub> / q*</div>',
+  'At a sensible residence time you might use 75\u201385% of the resin. The rest is capacity you bought and left in the column. With protein A resin costing thousands per litre, a few points of utilisation is a real line in a budget &mdash; and the gap exists entirely because beads fill slowly, which is why the next lesson is about how hard you can push.',
+ ],
+ widget:{
+  title:'Used, and left behind', hint:'the gap is the price of running at a finite speed',
+  sliders:[
+   {id:'qstar', label:'Equilibrium capacity q*', min:40, max:100, step:1, init:63, unit:'mg/mL of bed'},
+   {id:'dbc', label:'Measured DBC\u2081\u2080', min:10, max:100, step:1, init:50, unit:'mg/mL of bed'},
+   {id:'V', label:'Column volume', min:50, max:2000, step:50, init:500, unit:'mL'},
+  ],
+  compute:v=>{
+   const dbc=Math.min(v.dbc, v.qstar), u=dbc/v.qstar;
+   return {
+    bars:[
+     {label:'Capacity you use', value:dbc, max:v.qstar, unit:'mg/mL', cls:'good'},
+     {label:'Capacity you leave behind', value:v.qstar-dbc, max:v.qstar, unit:'mg/mL', cls:'alt'},
+    ],
+    tiles:[
+     {k:'Utilisation', v:fmt(100*u), u:'%', hero:true, d:'75\u201385% is a normal working range'},
+     {k:'Antibody per cycle', v:fmt(dbc*v.V/1000), u:'grams', d:'on a '+fmt(v.V)+' mL column'},
+     {k:'Left in the column', v:fmt((v.qstar-dbc)*v.V/1000), u:'grams of capacity', d:'every single cycle'},
+    ]};
+  }},
+ concepts:['b7-def','b7-util']},
+
+{id:'b8', track:'dp', title:'Speed costs capacity', needs:['b7'],
+ one:'One dimensionless group, k\u03c4, decides whether the beads can keep up with the flow.',
+ recall:'Before you read: you halve the residence time. Beads fill at the same rate as before. What has to give?',
+ idea:[
+  'Antibody soaks into a bead at a rate set by diffusion through its pores. Write that as a rate constant k, in per second. The capture page builds it from pore diffusivity and bead radius:',
+  '<div class="eq">k = 15 D<sub>e</sub> C<sub>0</sub> / (R<sub>p</sub><sup>2</sup> q<sub>0</sub>)</div>',
+  'The part to take away is <b>R<sub>p</sub><sup>2</sup> on the bottom</b>. Halve the bead diameter and antibody reaches the middle about four times faster. Bead size is the biggest lever a resin maker has, and the reason they cannot simply keep shrinking it is pressure drop: fine beads pack tight, and a column can only be pushed so hard before it compresses.',
+  'Now compare that soaking rate with how long liquid stays in the column. Multiply k by the residence time \u03c4 and the units cancel:',
+  '<div class="eq">k\u03c4 = (how fast a bead fills) \u00d7 (how long liquid is in the column)</div>',
+  'Read k\u03c4 as "how many soak-in times fit into one pass". When it is in the tens, the beads keep up and breakthrough is close to the ideal cliff. When it is around 1, antibody is leaking out of the bottom while much of the bed is still half empty.',
+  'That is what has to give when you halve the residence time: k\u03c4 halves, the front smears, and DBC falls. Cytiva\u2019s own numbers show the size of it &mdash; MabSelect SuRe gives about 50 mg/mL at 6 min and about 35 mg/mL at 2.4 min. Two and a half times the speed, roughly 30% less capacity.',
+  'Neither setting is right in the abstract. Resin is capital you reuse for a hundred cycles; facility time is the thing you cannot buy more of. Fast loading with lower utilisation wins when the plant is short of hours, and loses when it is short of resin. That is a business question wearing an engineering hat, and it is why the capture page gives you a slider instead of an answer.',
+ ],
+ widget:{
+  title:'Can the beads keep up?', hint:'k\u03c4 from the capture page\u2019s own numbers',
+  sliders:[
+   {id:'rt', label:'Residence time', min:0.5, max:12, step:0.1, init:6, unit:'minutes'},
+   {id:'dp', label:'Bead diameter', min:30, max:150, step:5, init:85, unit:'\u00b5m'},
+   {id:'C0', label:'Feed concentration', min:0.5, max:10, step:0.5, init:5, unit:'mg/mL'},
+  ],
+  compute:v=>{
+   const p={De:REF.De, dp_um:v.dp, C0:v.C0, qmax:65.7, Kd:0.2, epsB:REF.epsB};
+   const k=ldfK(p), kt=k*v.rt*60;
+   const word = kt>20 ? 'sharp \u2014 close to the ideal cliff' : kt>6 ? 'workable \u2014 some capacity lost' : 'badly smeared \u2014 most of the bed is wasted';
+   return {tiles:[
+     {k:'k\u03c4', v:fmt(kt), u:'', hero:true, d:word},
+     {k:'Soak-in rate k', v:fmt(k*1000,3), u:'\u00d710\u207b\u00b3 per second', d:'goes as 1/R\u209a\u00b2'},
+     {k:'Time to load 14 CV', v:fmt(14*v.rt/60,2), u:'hours', d:'the other half of the trade'},
+   ]};
+  }},
+ concepts:['b8-tradeoff','b8-ktau']},
+
+{id:'b9', track:'dp', title:'Letting go: elution at low pH', needs:['b8'],
+ one:'A handful of histidines pick up protons, the grip fails, and the antibody comes off concentrated.',
+ recall:'Before you read: the bond is strong enough to hold antibody through a whole wash. How do you get it to let go without wrecking the antibody?',
+ idea:[
+  'You change the chemistry rather than the force. Several <b>histidines</b> sit in the patch where Fc meets protein A. A histidine side chain has a pK<sub>a</sub> near 6, so at pH 7 it is mostly uncharged and happy to pack against another surface. Drop the pH and it picks up a proton.',
+  '<div class="eq">fraction protonated = 1 / (1 + 10<sup>(pH \u2212 pK<sub>a</sub>)</sup>)</div>',
+  'At pH 3.5 that is 99.7%. Put charge where two surfaces were pressed together and the fit is gone. The antibody releases &mdash; not because anything was broken, but because the shape of the interaction stopped being favourable.',
+  'This is why the elution buffer sits around pH 3.5 rather than at the pK<sub>a</sub>: you want nearly all of those residues protonated, and every pH unit below buys another factor of ten.',
+  'Two consequences fall out of this step, and both shape the rest of the process. First, the antibody arrives <b>concentrated</b>: fifteen column volumes of dilute harvest go in and two or three column volumes of eluate come out. Second, the antibody is now sitting at pH 3.5, where some of it aggregates, so the eluate is neutralised quickly.',
+  'And then the neat part. Low pH also inactivates enveloped viruses, so the industry holds the eluate acidic on purpose for 30\u201360 minutes and counts it as a validated viral clearance step. A problem the chemistry handed you, turned into a process step. That is step 4 of the plant, and a future page.',
+ ],
+ widget:{
+  title:'Protonation against pH', hint:'histidine pK\u2090 taken as 6.0 \u2014 a textbook value, not measured here',
+  sliders:[
+   {id:'pH', label:'pH', min:2.5, max:8, step:0.1, init:3.5, unit:''},
+   {id:'pKa', label:'Histidine pK\u2090', min:5, max:7.5, step:0.1, init:6.0, unit:''},
+  ],
+  plot:{x:{label:'pH'}, y:{label:'fraction protonated'}},
+  compute:v=>{
+   const pts=[]; for(let i=0;i<=120;i++){ const pH=2.5+5.5*i/120; pts.push([pH, protonated(pH, v.pKa)]); }
+   const f=protonated(v.pH, v.pKa);
+   return {
+    series:[{pts, cls:'s-main', label:'protonated'}],
+    xMin:2.5, xMax:8, yMax:1.06, marker:[v.pH, f],
+    vLines:[{x:v.pKa, label:'pK\u2090'}],
+    tiles:[
+     {k:'Protonated', v:fmt(100*f), u:'%', hero:true, d:f>0.95?'grip broken \u2014 antibody elutes':f>0.6?'partial \u2014 antibody tails off the column':'bound \u2014 nothing elutes'},
+     {k:'pH units below pK\u2090', v:fmt(v.pKa-v.pH,2), u:'', d:'each unit is a factor of ten'},
+    ]};
+  }},
+ concepts:['b9-ph','b9-hold']},
+
+{id:'R3', track:'rv', kind:'review', title:'Final review: both steps end to end', needs:['b9'],
+ covers:['a1','a2','a3','a4','a5','b1','b2','b3','b4','b5','b6','b7','b8','b9'], n:12,
+ one:'Twelve questions drawn from everything. Pass this and you have the whole of both pages.',
+ idea:[
+  'Everything, shuffled. Cells, oxygen, isotherms, column volumes, breakthrough, elution.',
+  'If you can hold all of this at once you can read both model pages as an engineer rather than a tourist: you know what every slider does before you touch it, and you can tell when a number looks wrong.',
+  'Whatever you miss goes back into the review queue, spaced further out each time you get it right. Coming back in a few days and still knowing it is the only real test.',
+ ]},
+];
+
+/* lookups */
+const UNIT_BY_ID = {}; UNITS.forEach(u=>UNIT_BY_ID[u.id]=u);
+const CONCEPT_BY_ID = {}; CONCEPTS.forEach(c=>CONCEPT_BY_ID[c.id]=c);
+function unitConcepts(id){
+  const u = UNIT_BY_ID[id];
+  if(!u) return [];
+  if(u.kind==='review'){
+    let out=[]; (u.covers||[]).forEach(cid=>{ out = out.concat(unitConcepts(cid)); });
+    return out;
+  }
+  return (u.concepts||[]).slice();
+}
+
+/* =======================================================================
+   5. Making and grading a question
+   ======================================================================= */
+function make(conceptId, seed){
+  const c = CONCEPT_BY_ID[conceptId];
+  if(!c) throw new Error('no concept '+conceptId);
+  const r = rng(seed);
+  const gi = Math.floor(r()*c.gens.length);
+  const q = c.gens[gi](r);
+  q.concept = conceptId; q.unit = c.unit; q.label = c.label; q.seed = seed; q.variant = gi;
+  return q;
+}
+/* grade an answer. raw is a number (or numeric string) for num, an index for mc. */
+function grade(q, raw){
+  if(q.kind==='mc'){
+    const i = Number(raw);
+    return {right: i===q.answer, given:i, expected:q.answer};
+  }
+  const x = typeof raw==='number' ? raw : parseFloat(String(raw).replace(/[, ]/g,''));
+  if(!isFinite(x)) return {right:false, given:NaN, expected:q.answer};
+  const slack = Math.max(q.tol*Math.abs(q.answer), 1e-9);
+  return {right: Math.abs(x-q.answer)<=slack, given:x, expected:q.answer};
+}
+
+/* =======================================================================
+   6. Progress, mastery and spaced review.
+   Box 0 = new or just missed. A right answer moves you up a box and pushes
+   the next review further out; a wrong answer drops you to box 0.
+   ======================================================================= */
+const BOX_DAYS = [0, 1, 3, 7, 16, 40];     // when a box is next due, in days
+const MASTERED_BOX = 2;                     // two right in a row clears a concept
+const SOLID_BOX = 4;
+const DAY = 86400000;
+
+function newState(){
+  return {v:1, boxes:{}, units:{}, seen:0, right:0, lastSeed:0, days:[], started:0};
+}
+function boxOf(state, cid){
+  const b = state.boxes[cid];
+  return b ? b.box : -1;                    // -1 = never attempted
+}
+function record(state, cid, right, now){
+  now = now || Date.now();
+  let b = state.boxes[cid];
+  if(!b){ b = state.boxes[cid] = {box:0, seen:0, right:0, due:now, streak:0}; }
+  b.seen++; state.seen++;
+  if(right){
+    b.right++; state.right++; b.streak++;
+    b.box = Math.min(BOX_DAYS.length-1, b.box+1);
+  } else {
+    b.streak = 0; b.box = 0;
+  }
+  b.due = now + BOX_DAYS[b.box]*DAY;
+  b.last = now;
+  if(!state.started) state.started = now;
+  const d = new Date(now).toISOString().slice(0,10);
+  if(state.days[state.days.length-1] !== d) state.days.push(d);
+  return b;
+}
+/* has this unit been cleared (every concept at the mastered box or better)? */
+function unitDone(state, unitId){
+  const cs = unitConcepts(unitId);
+  return cs.length>0 && cs.every(c=>boxOf(state,c) >= MASTERED_BOX);
+}
+function unitSolid(state, unitId){
+  const cs = unitConcepts(unitId);
+  return cs.length>0 && cs.every(c=>boxOf(state,c) >= SOLID_BOX);
+}
+function unitUnlocked(state, unitId){
+  const u = UNIT_BY_ID[unitId];
+  if(!u) return false;
+  return (u.needs||[]).every(n=>unitDone(state, n));
+}
+function unitDue(state, unitId, now){
+  now = now || Date.now();
+  return unitConcepts(unitId).some(c=>{ const b=state.boxes[c]; return b && b.box>=MASTERED_BOX && b.due<=now; });
+}
+function unitProgress(state, unitId){
+  const cs = unitConcepts(unitId);
+  if(!cs.length) return 0;
+  let s=0; cs.forEach(c=>{ s += Math.min(MASTERED_BOX, Math.max(0, boxOf(state,c)+ (boxOf(state,c)<0?0:0))) / MASTERED_BOX; });
+  return Math.min(1, s/cs.length);
+}
+function unitStatus(state, unitId, now){
+  if(!unitUnlocked(state, unitId)) return 'locked';
+  if(unitSolid(state, unitId)) return unitDue(state, unitId, now) ? 'due' : 'solid';
+  if(unitDone(state, unitId)) return unitDue(state, unitId, now) ? 'due' : 'done';
+  if(unitProgress(state, unitId)>0) return 'learning';
+  return 'ready';
+}
+/* concepts whose review has come round, most overdue first */
+function dueConcepts(state, now){
+  now = now || Date.now();
+  const out = [];
+  for(const cid in state.boxes){
+    const b = state.boxes[cid];
+    if(!CONCEPT_BY_ID[cid]) continue;
+    if(b.box>=MASTERED_BOX && b.due<=now) out.push({id:cid, over:now-b.due, box:b.box});
+  }
+  out.sort((p,q)=>q.over-p.over);
+  return out;
+}
+/* build a quiz: due concepts first, then the weakest, then anything in scope */
+function pickQuiz(state, opt){
+  opt = opt||{};
+  const now = opt.now || Date.now();
+  const pool = (opt.concepts || []).filter(c=>CONCEPT_BY_ID[c]);
+  const n = opt.n || pool.length;
+  const r = rng(opt.seed || 1);
+  const score = cid => {
+    const b = state.boxes[cid];
+    if(!b) return -1000;                       // never seen: highest priority
+    if(b.due<=now) return -500 + b.box - (now-b.due)/DAY;
+    return b.box*10 + r();
+  };
+  const ordered = pool.slice().sort((a,b)=>score(a)-score(b));
+  const chosen = ordered.slice(0, Math.min(n, ordered.length));
+  /* interleave rather than leaving same-unit questions adjacent */
+  const mixed = shuffle(r, chosen);
+  return mixed.map((cid,i)=>({concept:cid, seed:(opt.seed||1)*7919 + i*104729 + Math.floor(r()*1e6)}));
+}
+function stats(state){
+  const all = CONCEPTS.map(c=>c.id);
+  const mastered = all.filter(c=>boxOf(state,c)>=MASTERED_BOX).length;
+  const solid = all.filter(c=>boxOf(state,c)>=SOLID_BOX).length;
+  const lessons = UNITS.filter(u=>u.kind!=='review');
+  return {
+    concepts:all.length, mastered, solid,
+    pct: Math.round(100*mastered/all.length),
+    lessonsDone: lessons.filter(u=>unitDone(state,u.id)).length,
+    lessons: lessons.length,
+    accuracy: state.seen ? state.right/state.seen : 0,
+    days: state.days.length,
+  };
+}
+/* the unit the ladder should open on: first due, else first not done, else the last */
+function suggestUnit(state, now){
+  for(const u of UNITS) if(unitStatus(state,u.id,now)==='due') return u.id;
+  for(const u of UNITS){
+    const s = unitStatus(state,u.id,now);
+    if(s==='ready'||s==='learning') return u.id;
+  }
+  return UNITS[UNITS.length-1].id;
+}
+
+globalThis.LRN = {
+  MW_IGG, AVOGADRO, SOURCES, REF, F, TRACKS, UNITS, CONCEPTS, UNIT_BY_ID, CONCEPT_BY_ID,
+  BOX_DAYS, MASTERED_BOX, SOLID_BOX, DAY,
+  rng, rnd, pickOne, shuffle, fmt, sliderVals,
+  make, grade, unitConcepts,
+  newState, boxOf, record, unitDone, unitSolid, unitUnlocked, unitDue, unitProgress,
+  unitStatus, dueConcepts, pickQuiz, stats, suggestUnit,
+  langmuir, occupancy, mgmlToNM, nmToMgml, ldfK, shockCV, dbcFromCV, residenceTime,
+  monodMu, doublingTime, muFromTd, our, otr, cellCeiling, titerFromQp, cellsFromGlucose,
+  moleculesPerSec, protonated,
+};
+})();
+</script>
