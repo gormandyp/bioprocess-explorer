@@ -853,11 +853,11 @@ const CONCEPTS = [
     return numq({ask:'The soak-in rate constant is '+N(fmt(k*1000)+' \u00d7 10\u207b\u00b3 per second')+' and the residence time is '+N(fmt(rt)+' min')+'. What is the dimensionless group k\u03c4?',
       answer:k*rt*60, unit:'(no units)', tol:0.03,
       hint:'\u03c4 must be in seconds for the units to cancel.',
-      why:'\u03c4 = '+fmt(rt)+' min = '+fmt(rt*60)+' s, so k\u03c4 = '+fmt(k*1000)+'\u00d710\u207b\u00b3 &times; '+fmt(rt*60)+' = <span class="mono">'+fmt(k*rt*60)+'</span>. Read it as "how many soak-in times fit into one pass through the column". Large k\u03c4 (tens) means beads keep up and the front is sharp; around 1 or less means a badly smeared front and poor utilisation.'});},
-  r=>mcq(r, {ask:'Two columns have the same chemistry. Column A runs at k\u03c4 = 30, column B at k\u03c4 = 2. What differs?',
+      why:'\u03c4 = '+fmt(rt)+' min = '+fmt(rt*60)+' s, so k\u03c4 = '+fmt(k*1000)+'\u00d710\u207b\u00b3 &times; '+fmt(rt*60)+' = <span class="mono">'+fmt(k*rt*60)+'</span>. Read it as "how many soak-in times fit into one pass through the column".'});},
+  r=>mcq(r, {ask:'Two columns have the same chemistry. Column A runs at a much larger k\u03c4 than column B. What differs?',
     right:'B has a much more smeared breakthrough front and uses less of its capacity',
     wrong:['B has a higher equilibrium capacity','A will foul faster','B runs at lower pressure for the same flow'],
-    why:'k\u03c4 compares how fast beads fill against how fast liquid passes. At 30 the beads keep up and breakthrough is nearly the ideal cliff. At 2 antibody is leaking out while most of the bed is still half empty. Equilibrium capacity is a property of the resin and is untouched by either.'}),
+    why:'k\u03c4 compares how fast beads fill against how fast liquid passes. Equilibrium capacity is a property of the resin and is untouched by either.'}),
 ]},
 
 /* ---------- b9: elution ---------- */
@@ -1282,7 +1282,7 @@ const UNITS = [
   'The part to take away is <b>R<sub>p</sub><sup>2</sup> on the bottom</b>. Halve the bead diameter and antibody reaches the middle about four times faster. Bead size is the biggest lever a resin maker has, and the reason they cannot simply keep shrinking it is pressure drop: fine beads pack tight, and a column can only be pushed so hard before it compresses.',
   'Now compare that soaking rate with how long liquid stays in the column. Multiply k by the residence time \u03c4 and the units cancel:',
   '<div class="eq">k\u03c4 = (how fast a bead fills) \u00d7 (how long liquid is in the column)</div>',
-  'Read k\u03c4 as "how many soak-in times fit into one pass". When it is in the tens, the beads keep up and breakthrough is close to the ideal cliff. When it is around 1, antibody is leaking out of the bottom while much of the bed is still half empty.',
+  'Read k\u03c4 as "how many soak-in times fit into one pass".',
   'That is what has to give when you halve the residence time: k\u03c4 halves, the front smears, and DBC falls. Cytiva\u2019s own numbers show the size of it &mdash; MabSelect SuRe gives about 50 mg/mL at 6 min and about 35 mg/mL at 2.4 min. Two and a half times the speed, roughly 30% less capacity.',
   'Neither setting is right in the abstract. Resin is capital you reuse for a hundred cycles; facility time is the thing you cannot buy more of. Fast loading with lower utilisation wins when the plant is short of hours, and loses when it is short of resin. That is a business question wearing an engineering hat, and it is why the capture page gives you a slider instead of an answer.',
  ],
@@ -1296,9 +1296,8 @@ const UNITS = [
   compute:v=>{
    const p={De:REF.De, dp_um:v.dp, C0:v.C0, qmax:65.7, Kd:0.2, epsB:REF.epsB};
    const k=ldfK(p), kt=k*v.rt*60;
-   const word = kt>20 ? 'sharp \u2014 close to the ideal cliff' : kt>6 ? 'workable \u2014 some capacity lost' : 'badly smeared \u2014 most of the bed is wasted';
    return {tiles:[
-     {k:'k\u03c4', v:fmt(kt), u:'', hero:true, d:word},
+     {k:'k\u03c4', v:fmt(kt), u:'', hero:true, d:'bigger = sharper front'},
      {k:'Soak-in rate k', v:fmt(k*1000,3), u:'\u00d710\u207b\u00b3 per second', d:'goes as 1/R\u209a\u00b2'},
      {k:'Time to load 14 CV', v:fmt(14*v.rt/60,2), u:'hours', d:'the other half of the trade'},
    ]};
