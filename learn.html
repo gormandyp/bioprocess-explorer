@@ -461,8 +461,9 @@ function fmt(x, sig){
   sig = sig||3;
   const ax = Math.abs(x);
   let s;
-  if(ax!==0 && (ax<1e-3 || ax>=1e6)) return x.toExponential(Math.max(0,sig-1)).replace('e','e');
-  const dp = ax===0 ? 0 : Math.max(0, sig - 1 - Math.floor(Math.log10(ax)));
+  if(ax!==0 && (ax<1e-3 || ax>=1e6)) return x.toExponential(Math.max(0,sig-1));
+  x = Number(x.toPrecision(sig));                          // round to sig figs first
+  const dp = ax===0 ? 0 : Math.max(0, sig - 1 - Math.floor(Math.log10(Math.abs(x)||ax)));
   s = x.toFixed(Math.min(6, dp));
   if(s.indexOf('.')>=0) s = s.replace(/0+$/,'').replace(/\.$/,'');
   const parts = s.split('.');
