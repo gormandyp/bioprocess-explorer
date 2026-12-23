@@ -894,22 +894,21 @@ function initViewer(){
   });
 }
 /* Heavy chains are the two longest protein chains, light chains the two shorter ones.
-   The Fc stem is taken as each heavy chain's residues after its last contact (5 Å) with a light chain. */
+   The Fc stem is taken as each heavy chain's residues after the cysteine that is disulfide-bonded to a light chain
+   (S-S under 2.5 Å; a real bond is about 2.05 Å). Plain contact distance fails here: in the 1HZH crystal
+   an arm leans on the stem, so light chains also touch the upper Fc. */
 function findParts(model){
   const atoms=model.selectedAtoms({hetflag:false});
   const res={}; for(const a of atoms){ (res[a.chain]=res[a.chain]||new Set()).add(a.resi); }
   const chains=Object.keys(res).sort((a,b)=>res[b].size-res[a].size);
   MOL.heavy=chains.slice(0,2); MOL.light=chains.slice(2,4);
-  const lightAtoms=atoms.filter(a=>MOL.light.includes(a.chain)), cut2=25;
+  const sulfur=atoms.filter(a=>a.resn==='CYS' && a.atom==='SG'), lightS=sulfur.filter(a=>MOL.light.includes(a.chain));
   for(const h of MOL.heavy){
-    let lastContact=-Infinity;
-    for(const a of atoms) if(a.chain===h && a.resi>lastContact){
-      for(const b of lightAtoms){ const dx=a.x-b.x, dy=a.y-b.y, dz=a.z-b.z; if(dx*dx+dy*dy+dz*dz<cut2){ lastContact=a.resi; break; } }
-    }
-    MOL.fc[h]=[...res[h]].filter(r=>r>lastContact).sort((a,b)=>a-b);
+    const bonded=sulfur.filter(a=>a.chain===h && lightS.some(b=>Math.hypot(a.x-b.x, a.y-b.y, a.z-b.z)<2.5)).map(a=>a.resi);
+    MOL.fc[h]=bonded.length ? [...res[h]].filter(r=>r>Math.max(...bonded)).sort((a,b)=>a-b) : [];
   }
   const nFc=MOL.heavy.reduce((s,h)=>s+MOL.fc[h].length,0);
-  $('#mol-caption').innerHTML+=` In this structure the page finds ${MOL.heavy.length} heavy chains (${MOL.heavy.map(h=>res[h].size).join(' and ')} residues) and ${MOL.light.length} light chains, with <b>${nFc} heavy-chain residues</b> past the last light-chain contact shown as the Fc stem (an estimate; the hinge is included).`;
+  $('#mol-caption').innerHTML+=` In this structure the page finds ${MOL.heavy.length} heavy chains (${MOL.heavy.map(h=>res[h].size).join(' and ')} residues) and ${MOL.light.length} light chains, with <b>${nFc} heavy-chain residues</b> after the disulfide bond to the light chain shown as the Fc stem (an estimate; the hinge is included).`;
 }
 function styleMol(){
   if(!MOL.model) return;
