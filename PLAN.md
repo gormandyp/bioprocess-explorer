@@ -64,3 +64,40 @@ Next for this page: fed-batch feeding, a DO controller, lactate, and k<sub>L</su
 4. Low-pH viral inactivation
 5. Polishing (ion exchange)
 6. UF/DF (tangential flow filtration)
+
+## Spring 2027 classes in the course (plan, 2026-12-24)
+
+Preston's spring schedule: **ECH 4744** (most important), ECH 3101, ECH 3264, COT 3502, CHM 2210. Goal: the course in `learn.html` should teach and drill what each of these classes covers, starting with ECH 4744, and show where each class shows up in the antibody plant.
+
+What each class covers (checked against the UF catalog and a UF ChE syllabus):
+
+| Class | Title | What it covers | Source |
+|---|---|---|---|
+| ECH 4744 | Pharmaceutical Bioengineering | Biologics: biomolecules, pH/pK<sub>a</sub> and pI, binding, protein expression and purification, enzyme kinetics, pharmacokinetics, antibodies | UF catalog; weekly topics from the Spring 2024 ECH 6937 "Pharmaceutical Bioengineering" syllabus (likely the graduate twin; not confirmed to match 4744) |
+| ECH 3101 | Process Thermodynamics | First and second laws, classical and statistical thermo | UF catalog |
+| ECH 3264 | Elementary Transport Phenomena | Flux laws (Fick, Fourier, Newton) and conservation of mass, energy, momentum | UF catalog |
+| COT 3502 | Computer Model Formulation | Python: regression, NumPy, linear and nonlinear systems, integration, ODEs, PDEs | UF ChE Fall 2025 syllabus |
+| CHM 2210 | Organic Chemistry 1 | Structure, synthesis and reactions of organic compounds (acids and bases, pK<sub>a</sub>) | UF catalog |
+
+### What gets built (this PR)
+
+1. **Class tags.** A `CLASSES` table in the engine (code, title, one-line scope, source). Every unit gets a `classes` list. Old lessons are tagged too (for example the Monod lesson is also COT 3502 and ECH 4744 material).
+2. **"My classes" panel** on the course home: progress per class, and *Test me on this class*, which draws only that class's ideas (due ones first).
+3. **New track: ECH 4744 Biologics basics**, open from day one (not locked behind the bioreactor track). Five lessons, each with predict-first, read, live widget, generated questions:
+   - pH, pK<sub>a</sub> and charge (Henderson–Hasselbalch; fraction charged)
+   - Net charge and pI of a peptide (side-chain pK<sub>a</sub> table, textbook values tagged)
+   - Binding: K<sub>d</sub>, fraction bound, nM and mg/mL (reuses the capture-page isotherm)
+   - Enzyme kinetics: Michaelis–Menten, and why it is the same curve as Monod
+   - Pharmacokinetics: one-compartment model, half-life, clearance, repeat dosing
+   - Then a review checkpoint mixing these with the histidine elution lesson.
+4. **One bridge lesson per other class**, each tied to a model already in the app:
+   - COT 3502: Euler vs exact growth, and why the bioreactor page uses RK4 (step-size slider, error readout)
+   - ECH 3264: Fick's law and diffusion time L²/D in a resin bead (uses the fitted D<sub>e</sub>; explains "speed costs capacity")
+   - ECH 3101: binding free energy, ΔG° = RT ln K<sub>d</sub> (K<sub>d</sub> in mol/L), and what a 10× tighter binder is worth in kJ/mol
+   - CHM 2210: acid strength and pK<sub>a</sub>: which groups on a protein are charged at pH 7 and pH 3.5
+5. **Tests** for every new formula against hand calculations, cross-checked in an independent Python run (Claude Science), and every number sourced or tagged.
+
+### Later (not this PR)
+
+- 4744 topics that need more than a formula: recombinant DNA and expression, immune system and antibody structure in 3D, viral clearance (step 4 page), glycosylation and quality.
+- More COT 3502 lessons (regression to fit Monod data; PDE for the column) and ECH 3101 lessons as the semester goes.
