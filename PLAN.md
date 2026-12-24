@@ -40,6 +40,7 @@ Next for this page: fed-batch feeding, a DO controller, lactate, and k<sub>L</su
 - [ ] **Preston:** work through the first five lessons and say which explanations or questions felt off
 - [ ] **Preston:** check the histidine pK<sub>a</sub> of about 6.0 against your biochem textbook (recalled, not re-checked)
 - [ ] Add lessons as new plant pages are built (harvest, viral inactivation, polishing, UF/DF)
+- [x] Spring 2027 classes: class tags, the **My classes** panel, 5 ECH 4744 lessons and 4 bridge lessons (see below)
 
 ## Open questions to check
 
@@ -79,7 +80,7 @@ What each class covers (checked against the UF catalog and a UF ChE syllabus):
 | COT 3502 | Computer Model Formulation | Python: regression, NumPy, linear and nonlinear systems, integration, ODEs, PDEs | UF ChE Fall 2025 syllabus |
 | CHM 2210 | Organic Chemistry 1 | Structure, synthesis and reactions of organic compounds (acids and bases, pK<sub>a</sub>) | UF catalog |
 
-### What gets built (this PR)
+### Built (this PR)
 
 1. **Class tags.** A `CLASSES` table in the engine (code, title, one-line scope, source). Every unit gets a `classes` list. Old lessons are tagged too (for example the Monod lesson is also COT 3502 and ECH 4744 material).
 2. **"My classes" panel** on the course home: progress per class, and *Test me on this class*, which draws only that class's ideas (due ones first).
@@ -95,7 +96,13 @@ What each class covers (checked against the UF catalog and a UF ChE syllabus):
    - ECH 3264: Fick's law and diffusion time L²/D in a resin bead (uses the fitted D<sub>e</sub>; explains "speed costs capacity")
    - ECH 3101: binding free energy, ΔG° = RT ln K<sub>d</sub> (K<sub>d</sub> in mol/L), and what a 10× tighter binder is worth in kJ/mol
    - CHM 2210: acid strength and pK<sub>a</sub>: which groups on a protein are charged at pH 7 and pH 3.5
-5. **Tests** for every new formula against hand calculations, cross-checked in an independent Python run (Claude Science), and every number sourced or tagged.
+5. **Tests**: 449 checks in `test/learn.test.js`, including every new formula against a hand calculation, a 600-seed sweep of every new question generator, and the class map. Every new formula was also re-derived independently in Python (Claude Science) and compared against the page's engine value by value — all agreed to machine precision.
+
+Still for Preston to check:
+
+- [ ] The ECH 4744 topic list comes from the **ECH 6937** syllabus, which looks like the graduate twin of 4744 but was not confirmed. Compare it with your own syllabus in January and tell me what to drop or add.
+- [ ] The side-chain and terminal pK<sub>a</sub> table is recalled from Lehninger, not re-checked. Check it against your textbook (it is tagged "textbook" in the page's parameter table).
+- [ ] Your schedule screenshot is cropped at the edges — say if a sixth class is missing.
 
 ### Later (not this PR)
 

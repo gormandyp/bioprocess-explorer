@@ -172,6 +172,26 @@ main{
 .node.review .nm{font-style:italic}
 .node .bar{position:absolute; left:0; bottom:0; height:2px; background:var(--accent); opacity:.5}
 
+/* ---------- my classes (left rail) ---------- */
+.classlist{padding:8px 0 4px}
+.crow{display:block; width:100%; text-align:left; padding:8px 16px 9px; position:relative}
+.crow:hover:not([disabled]){background:var(--panel2)}
+.crow[disabled]{opacity:.55; cursor:default}
+.crow .ct{display:flex; align-items:baseline; gap:8px}
+.crow .code{font-family:"IBM Plex Mono",monospace; font-size:12px; font-weight:600; color:var(--ink); flex:none; white-space:nowrap}
+.crow .nm{font-size:11.5px; color:var(--muted); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.crow .pc{margin-left:auto; font-size:11px; font-weight:600; color:var(--muted); font-family:"IBM Plex Mono",monospace}
+.crow .track2{height:4px; border-radius:3px; background:var(--line2); margin-top:6px; overflow:hidden}
+.crow .track2 i{display:block; height:100%; background:var(--accent); border-radius:3px}
+.crow.full .track2 i{background:var(--good)}
+.crow .sub2{font-size:10.5px; color:var(--muted); margin-top:4px}
+.crow .sub2 b{color:var(--warn)}
+.chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px}
+.chip{
+  font-family:"IBM Plex Mono",monospace; font-size:10.5px; font-weight:600; letter-spacing:.02em;
+  padding:2px 7px; border-radius:999px; border:1px solid var(--line); color:var(--muted); background:var(--panel2); cursor:help;
+}
+
 /* ---------- stage (lesson / quiz) ---------- */
 .stage-h{padding:14px 20px 12px; border-bottom:1px solid var(--line2); background:linear-gradient(180deg,var(--panel2),var(--panel))}
 .stage-h .kicker{font-size:10.5px; font-weight:600; letter-spacing:.11em; text-transform:uppercase; color:var(--accent-ink)}
@@ -377,6 +397,9 @@ const SOURCES = {
   zalai:   {short:'Zalai et al. 2016', cite:'Zalai D. et al. A control strategy to investigate the relationship between specific productivity and high-mannose glycoforms in CHO cells. Appl. Microbiol. Biotechnol. 100:7011–7024 (2016). 1 L bioreactor seeded at 0.5 × 10⁶ cells/mL, 37 °C, DO 40% of air saturation.', url:'https://link.springer.com/article/10.1007/s00253-016-7380-4'},
   his:     {short:'Histidine side-chain pK\u2090 (textbook)', cite:'Side-chain pK\u2090 of histidine is about 6.0 in free amino acid; in a folded protein it shifts with its surroundings. Standard biochemistry textbook value (Nelson D.L., Cox M.M. Lehninger Principles of Biochemistry). Recalled, not re-checked online, and used here only to draw the shape of the curve.', url:''},
   assume:  {short:'Assumption', cite:'A round value chosen so a lesson has something to work with, not a measurement. Where it matters, the model pages let you change it.', url:''},
+  pka:     {short:'Side-chain pK\u2090 table (textbook)', cite:'Standard side-chain and terminal pK\u2090 values (Nelson D.L., Cox M.M. Lehninger Principles of Biochemistry): Asp 3.65, Glu 4.25, His 6.0, Cys 8.18, Tyr 10.07, Lys 10.53, Arg 12.48, peptide \u03b1-COOH about 3.1, peptide \u03b1-NH\u2083\u207a about 8.0. Recalled, not re-checked online \u2014 check them against your own textbook. Inside a folded protein every one of these shifts with its surroundings.', url:''},
+  ryman:   {short:'Ryman & Meibohm 2017', cite:'Ryman J.T., Meibohm B. Pharmacokinetics of monoclonal antibodies. CPT Pharmacometrics Syst. Pharmacol. 6:576\u2013588 (2017). IgG1/IgG2/IgG4 terminal half-life 18\u201321 days; central volume 2\u20133 L; volume at steady state 8\u201320 L; linear clearance 0.2\u20130.5 L/day.', url:'https://accp1.org/pdfs/documents/STEP/8_Ryman-Meibohm-2017-Pharmacokinetics-Monoclonal-Antibodies.pdf'},
+  barEven: {short:'Bar-Even et al. 2011', cite:'Bar-Even A. et al. The moderately efficient enzyme: evolutionary and physicochemical trends shaping enzyme parameters. Biochemistry 50:4402\u20134410 (2011). Median k\u1d9c\u1d43\u1d57 about 10 s\u207b\u00b9, median K\u2098 about 100 \u00b5M, median k\u1d9c\u1d43\u1d57/K\u2098 about 10\u2075 M\u207b\u00b9s\u207b\u00b9; the diffusion limit is around 10\u2078\u201310\u2079 M\u207b\u00b9s\u207b\u00b9.', url:'https://pubmed.ncbi.nlm.nih.gov/21506553/'},
 };
 
 /* =======================================================================
@@ -417,10 +440,73 @@ function moleculesPerSec(qp_pg){ return qp_pg*1e-12/MW_IGG*AVOGADRO/86400; }
 /* -- chemistry -- */
 /* fraction of a side chain carrying its proton, Henderson-Hasselbalch */
 function protonated(pH, pKa){ return 1/(1+Math.pow(10, pH-pKa)); }
+function deprotonated(pH, pKa){ return 1 - protonated(pH, pKa); }
+
+/* Ionisable groups on a peptide. An acid is neutral with its proton and -1 without it;
+   a base is +1 with its proton and neutral without. pKa values: [pka]. */
+const GROUPS = {
+  Cterm:{pKa:3.1,  acid:true,  name:'C-terminal \u2013COOH'},
+  Nterm:{pKa:8.0,  acid:false, name:'N-terminal \u2013NH\u2083\u207a'},
+  Asp:  {pKa:3.65, acid:true,  name:'Asp (D) side chain'},
+  Glu:  {pKa:4.25, acid:true,  name:'Glu (E) side chain'},
+  His:  {pKa:6.0,  acid:false, name:'His (H) side chain'},
+  Cys:  {pKa:8.18, acid:true,  name:'Cys (C) side chain'},
+  Tyr:  {pKa:10.07,acid:true,  name:'Tyr (Y) side chain'},
+  Lys:  {pKa:10.53,acid:false, name:'Lys (K) side chain'},
+  Arg:  {pKa:12.48,acid:false, name:'Arg (R) side chain'},
+};
+/* net charge of a list of group keys at a pH */
+function netCharge(pH, groups){
+  let z = 0;
+  for(const g of groups){
+    const G = GROUPS[g]; if(!G) continue;
+    z += G.acid ? -deprotonated(pH, G.pKa) : protonated(pH, G.pKa);
+  }
+  return z;
+}
+/* isoelectric point: the pH where net charge is zero. Bisection, 0-14. */
+function pI(groups){
+  let lo=0, hi=14;
+  for(let i=0;i<200;i++){ const mid=(lo+hi)/2; if(netCharge(mid,groups)>0) lo=mid; else hi=mid; }
+  return (lo+hi)/2;
+}
+
+/* -- enzymes -- same shape as Monod, which is the point of the lesson -- */
+function mmRate(Vmax, S, Km){ return S>0 ? Vmax*S/(Km+S) : 0; }
+function mmVmax(kcat, E){ return kcat*E; }                   // same units as E, per second
+function catEfficiency(kcat, Km_M){ return kcat/Km_M; }      // M^-1 s^-1
+
+/* -- pharmacokinetics, one compartment, IV bolus -- */
+function kElim(halfLife){ return Math.LN2/halfLife; }                 // same ln2 law as muFromTd
+function halfLifeFromK(k){ return Math.LN2/k; }
+function pkConc(dose_mg, Vd_L, t, halfLife){ return dose_mg/Vd_L*Math.exp(-kElim(halfLife)*t); }
+function clearance(Vd_L, halfLife){ return kElim(halfLife)*Vd_L; }    // L per unit time
+
+/* -- numerical methods (COT 3502) -- */
+/* one explicit Euler march of dX/dt = mu X */
+function eulerGrowth(X0, mu, h, T){
+  const n = Math.max(1, Math.round(T/h));
+  let X = X0;
+  for(let i=0;i<n;i++) X += h*mu*X;
+  return X;
+}
+function exactGrowth(X0, mu, T){ return X0*Math.exp(mu*T); }
+function relError(approx, exact){ return (approx-exact)/exact; }
+
+/* -- transport (ECH 3264) -- */
+function fickFlux(De, dC, dx){ return -De*dC/dx; }                 // same units as De*C/length
+function diffusionTime(Rp_cm, De){ return Rp_cm*Rp_cm/De; }        // seconds to soak a bead
+
+/* -- thermodynamics (ECH 3101) -- */
+const R_KJ = 8.314462618e-3;                                       // kJ/(mol K)
+function dGbind(Kd_M, T){ return R_KJ*(T||298.15)*Math.log(Kd_M); } // kJ/mol, negative for tight binding
+function kdFromDG(dG, T){ return Math.exp(dG/(R_KJ*(T||298.15))); } // mol/L
 
 const F = {langmuir, occupancy, mgmlToNM, nmToMgml, ldfK, shockCV, dbcFromCV, residenceTime,
   monodMu, doublingTime, muFromTd, our, otr, cellCeiling, titerFromQp, cellsFromGlucose,
-  moleculesPerSec, protonated};
+  moleculesPerSec, protonated, deprotonated, netCharge, pI,
+  mmRate, mmVmax, catEfficiency, kElim, halfLifeFromK, pkConc, clearance,
+  eulerGrowth, exactGrowth, relError, fickFlux, diffusionTime, dGbind, kdFromDG};
 
 /* Standing values the lessons and questions draw on */
 const REF = {
@@ -430,6 +516,11 @@ const REF = {
   De: 2.52e-8,      // effective pore diffusivity, fitted on the capture page
   bedCm: 20,        // bed height used for the velocity readout   [sure]
   hisPKa: 6.0,      // histidine side chain                       [his]
+  tHalfIgG: 21,     // days, IgG1 terminal half-life              [ryman]
+  VssIgG: 8,        // L, volume of distribution at steady state  [ryman] (8-20 L)
+  kcatMed: 10,      // 1/s, median enzyme turnover number         [barEven]
+  KmMed: 100,       // uM, median Michaelis constant              [barEven]
+  T25: 298.15,      // K, the temperature the dG numbers assume   [assume]
 };
 
 /* =======================================================================
@@ -881,6 +972,265 @@ const CONCEPTS = [
     right:'It goes down',
     why:'At pH 3.5, 1/(1+10^(-2.5)) = 99.7% protonated. At pH 5.0 it is 90.9%. Still high, but the elution gets less efficient and antibody starts to tail off the column rather than coming off in a tight peak \u2014 a classic cause of a bad elution profile.'}),
 ]},
+
+/* ---------- c1: pH, pKa and charge (ECH 4744 / CHM 2210) ---------- */
+{id:'c1-half', unit:'c1', label:'Read a pK\u2090', gens:[
+  r=>{ const pKa=rnd(r,3.5,10.5,0.05);
+    return mcq(r, {
+      ask:'A group has pK<sub>a</sub> '+N(fmt(pKa))+'. At pH '+N(fmt(pKa))+', what fraction of those groups still carries its proton?',
+      right:'Half of them',
+      wrong:['All of them','None of them','It depends on the concentration'],
+      why:'pK<sub>a</sub> is <i>defined</i> as the pH where half the groups are protonated. Put pH = pK<sub>a</sub> into 1/(1+10<sup>pH\u2212pK\u2090</sup>) and the exponent is zero, so you get 1/(1+1) = 0.5. Nothing about concentration enters it.'});},
+  r=>mcq(r, {
+    ask:'Two acids: one with pK<sub>a</sub> 3.1, one with pK<sub>a</sub> 10.1. Which gives its proton away more easily?',
+    right:'The one with pK\u2090 3.1',
+    wrong:['The one with pK\u2090 10.1','They are the same','It depends on the pH'],
+    why:'A low pK<sub>a</sub> means the group lets go of its proton at a low pH \u2014 it is the stronger acid. At any pH between the two, the pK<sub>a</sub> 3.1 group is already deprotonated while the pK<sub>a</sub> 10.1 group is still holding on.'}),
+]},
+{id:'c1-frac', unit:'c1', label:'Work out a protonated fraction', gens:[
+  r=>{ const pKa=rnd(r,4,10,0.1), pH=+(pKa+rnd(r,-2,2,0.1)).toFixed(2);
+    return numq({
+      ask:'A side chain has pK<sub>a</sub> '+N(fmt(pKa))+'. What fraction of them is protonated at pH '+N(fmt(pH))+'? Give a number between 0 and 1.',
+      answer:protonated(pH,pKa), unit:'fraction', tol:0.04,
+      hint:'Henderson\u2013Hasselbalch, rearranged: fraction protonated = 1/(1 + 10<sup>pH\u2212pK\u2090</sup>).',
+      why:'pH \u2212 pK<sub>a</sub> = '+fmt(pH-pKa,2)+', so 10<sup>'+fmt(pH-pKa,2)+'</sup> = '+fmt(Math.pow(10,pH-pKa))+' and the fraction protonated is 1/(1+'+fmt(Math.pow(10,pH-pKa))+') = <span class="mono">'+fmt(protonated(pH,pKa))+'</span>. One pH unit either side of the pK<sub>a</sub> gets you to roughly 9:1, two units to 99:1.'});},
+  r=>{ const pKa=rnd(r,4,10,0.1), n=pickOne(r,[1,2]), up=r()<0.5;
+    const pH=+(pKa+(up?n:-n)).toFixed(2);
+    return numq({
+      ask:'A group with pK<sub>a</sub> '+N(fmt(pKa))+' sits at pH '+N(fmt(pH))+'. What is the ratio of deprotonated to protonated groups?',
+      answer:Math.pow(10,pH-pKa), unit:'A\u207b/HA', tol:0.05,
+      hint:'Henderson\u2013Hasselbalch as it is usually written: pH = pK\u2090 + log([A\u207b]/[HA]).',
+      why:'[A\u207b]/[HA] = 10<sup>pH\u2212pK\u2090</sup> = 10<sup>'+fmt(pH-pKa,2)+'</sup> = <span class="mono">'+fmt(Math.pow(10,pH-pKa))+'</span>. Each pH unit is a factor of ten \u2014 that is the whole content of the equation.'});},
+]},
+{id:'c1-dir', unit:'c1', label:'Push the pH and predict', gens:[
+  r=>dirq(r, {ask:'The buffer around a histidine (pK<sub>a</sub> 6.0) is changed from pH 7.4 to pH 5.0. What happens to the fraction of histidines carrying a proton?',
+    right:'It goes up',
+    why:'Lowering the pH means more protons about, so more groups hold one. At pH 7.4 only '+fmt(100*protonated(7.4,6))+'% are protonated; at pH 5.0 it is '+fmt(100*protonated(5,6))+'%. This is exactly what the protein A elution step exploits.'}),
+  r=>dirq(r, {ask:'A carboxyl group (pK<sub>a</sub> 4.0) is moved from pH 2.0 to pH 7.0. What happens to its <i>negative</i> charge?',
+    right:'It goes up',
+    why:'An acid is neutral while it holds its proton and \u22121 once it has let go. At pH 2 it is '+fmt(100*protonated(2,4))+'% protonated and so nearly neutral; at pH 7 it is '+fmt(100*deprotonated(7,4))+'% deprotonated and so carries close to a full \u22121.'}),
+]},
+
+/* ---------- c2: net charge and pI ---------- */
+{id:'c2-charge', unit:'c2', label:'Net charge at a given pH', gens:[
+  r=>{ const side=pickOne(r,['Lys','Arg','His']), pH=pickOne(r,[2,3,4]);
+    const gs=['Cterm','Nterm',side];
+    return numq({
+      ask:'A short peptide has a free \u2013COOH end (pK<sub>a</sub> 3.1), a free \u2013NH<sub>3</sub><sup>+</sup> end (pK<sub>a</sub> 8.0) and one '+side+' side chain (pK<sub>a</sub> '+fmt(GROUPS[side].pKa)+'). What is its net charge at pH '+N(fmt(pH))+'? It is positive here, so give a positive number.',
+      answer:netCharge(pH,gs), unit:'charge', tol:0.04,
+      hint:'Add the groups up one at a time. Bases (\u2013NH\u2083\u207a, Lys, Arg, His) are +1 while they hold their proton; the \u2013COOH end is \u22121 once it has let go.',
+      why:'At pH '+fmt(pH)+': C-terminus '+fmt(-deprotonated(pH,3.1),2)+', N-terminus +'+fmt(protonated(pH,8.0),2)+', '+side+' +'+fmt(protonated(pH,GROUPS[side].pKa),2)+'. Sum = <span class="mono">+'+fmt(netCharge(pH,gs),2)+'</span>. Rule of thumb: a group is almost fully switched two pH units past its pK<sub>a</sub>.'});},
+  r=>{ const nD=rnd(r,1,4,1);
+    const gs=['Cterm','Nterm'].concat(Array(nD).fill('Asp'));
+    return numq({
+      ask:'A peptide carries '+N(nD+' Asp')+' side '+(nD===1?'chain':'chains')+' plus its two ends. At pH 7.0 it is negatively charged. How many net <b>negative</b> charges does it carry? Give a positive number.',
+      answer:-netCharge(7,gs), unit:'negative charges', tol:0.04,
+      hint:'At pH 7 every Asp has let go (\u22121 each) and so has the C-terminus, while the N-terminus is still mostly +1.',
+      why:'Asp: '+fmt(-nD*deprotonated(7,3.65),2)+', C-terminus '+fmt(-deprotonated(7,3.1),2)+', N-terminus +'+fmt(protonated(7,8.0),2)+'. Net = '+fmt(netCharge(7,gs),2)+', so <span class="mono">'+fmt(-netCharge(7,gs),2)+'</span> net negative charges. Note the N-terminus is only '+fmt(100*protonated(7,8))+'% charged at pH 7 \u2014 it sits close to its pK<sub>a</sub>, so it is the one group not yet decided.'});},
+]},
+{id:'c2-pi', unit:'c2', label:'Find a pI', gens:[
+  r=>{ const side=pickOne(r,['Lys','Arg','Asp','Glu']);
+    const gs=['Cterm','Nterm',side], p=pI(gs), acidic=GROUPS[side].acid;
+    return mcq(r, {
+      ask:'A peptide has its two ends (pK<sub>a</sub> 3.1 and 8.0) plus one '+side+' side chain (pK<sub>a</sub> '+fmt(GROUPS[side].pKa)+'). Where is its isoelectric point?',
+      right: acidic ? 'Below pH 5.5' : 'Above pH 5.5',
+      wrong: acidic ? ['Above pH 5.5','Exactly at pH 7.0','At the '+side+' pK\u2090'] : ['Below pH 5.5','Exactly at pH 7.0','At the C-terminal pK\u2090'],
+      why:'With only the two ends the pI would be their average, (3.1+8.0)/2 = 5.55. Adding '+(acidic?'an acidic':'a basic')+' side chain '+(acidic?'drags the pI down \u2014 you need a lower pH to neutralise the extra negative charge':'pushes the pI up \u2014 you need a higher pH to strip the extra positive charge')+'. Here it comes out at <span class="mono">pH '+fmt(p,3)+'</span>. The pI is always the average of the two pK<sub>a</sub> either side of the neutral form.'});},
+  r=>numq({
+    ask:'A peptide has only its two ends ionisable: \u2013COOH at pK<sub>a</sub> 3.1 and \u2013NH<sub>3</sub><sup>+</sup> at pK<sub>a</sub> 8.0. What is its pI?',
+    answer:pI(['Cterm','Nterm']), unit:'pH', tol:0.02,
+    hint:'The neutral form sits between the two pK\u2090. The pI is their average.',
+    why:'The zwitterion (\u2013COO\u207b and \u2013NH<sub>3</sub><sup>+</sup> together, net zero) is the form between the two pK<sub>a</sub>, so pI = (3.1 + 8.0)/2 = <span class="mono">'+fmt(pI(['Cterm','Nterm']),3)+'</span>. This matters in the plant: a protein is least soluble and sticks hardest to an ion exchanger near its pI.'}),
+]},
+{id:'c2-dir', unit:'c2', label:'Charge against pH', gens:[
+  r=>dirq(r, {ask:'A protein sits at pH 5.0 and its pI is 8.5. The buffer is swapped to pH 9.5. What happens to the protein\u2019s net charge?',
+    right:'It goes down',
+    why:'Net charge always falls as pH rises: raising the pH strips protons, which removes positive charge from the bases and adds negative charge on the acids. Starting above the pI and moving further up means going from positive, through zero at pH 8.5, to negative.'}),
+  r=>mcq(r, {
+    ask:'An antibody has pI 8.5. What is its net charge in a buffer at pH 7.0?',
+    right:'Positive',
+    wrong:['Negative','Zero','It depends on the salt'],
+    why:'Below the pI the protein is positive; above it, negative; at it, zero. pH 7.0 is below 8.5, so the antibody is positively charged. That is why most antibodies bind a cation exchanger at neutral pH \u2014 the polishing step in this plant.'}),
+]},
+
+/* ---------- c3: binding, Kd and fraction bound ---------- */
+{id:'c3-read', unit:'c3', label:'Read a K\u2092', gens:[
+  r=>{ const kd=rnd(r,0.1,20,0.1);
+    return mcq(r, {
+      ask:'An antibody is quoted as binding its target with K<sub>d</sub> = '+N(fmt(kd)+' nM')+'. What does that number mean?',
+      right:'At '+fmt(kd)+' nM free target, half the antibody sites are occupied',
+      wrong:['It takes '+fmt(kd)+' nM of antibody to saturate the target','The antibody binds '+fmt(kd)+' targets per molecule','The complex falls apart in '+fmt(kd)+' nanoseconds'],
+      why:'K<sub>d</sub> is a concentration: the free-ligand concentration at which half the sites are full. Put C = K<sub>d</sub> into C/(K<sub>d</sub>+C) and you get 1/2. A <b>smaller</b> K<sub>d</sub> means tighter binding \u2014 the same point as the resin isotherm, and the same algebra.'});},
+  r=>{ const a=rnd(r,0.1,2,0.1), b=+(a*pickOne(r,[10,50,100])).toFixed(2);
+    return mcq(r, {
+      ask:'Binder A has K<sub>d</sub> = '+N(fmt(a)+' nM')+' and binder B has K<sub>d</sub> = '+N(fmt(b)+' nM')+'. Which is the tighter binder, and by how much?',
+      right:'A, by about '+fmt(b/a)+'\u00d7',
+      wrong:['B, by about '+fmt(b/a)+'\u00d7','A, by about '+fmt(Math.sqrt(b/a))+'\u00d7','They are equally tight, just measured differently'],
+      why:'Lower K<sub>d</sub> = tighter. A needs only '+fmt(a)+' nM to half-saturate, B needs '+fmt(b)+' nM, so A binds about '+fmt(b/a)+' times more tightly. Affinity-matured therapeutic antibodies sit in the sub-nanomolar range.'});},
+]},
+{id:'c3-frac', unit:'c3', label:'Fraction bound', gens:[
+  r=>{ const kd=rnd(r,0.2,10,0.1), c=+(kd*pickOne(r,[0.1,0.5,1,3,9])).toFixed(3);
+    return numq({
+      ask:'A target binds its antibody with K<sub>d</sub> = '+N(fmt(kd)+' nM')+'. At a free concentration of '+N(fmt(c)+' nM')+', what fraction of the binding sites is occupied?',
+      answer:occupancy(c,kd), unit:'fraction', tol:0.04,
+      hint:'Occupancy = C/(K\u2092+C). Nothing else is needed \u2014 it does not depend on how much antibody there is.',
+      why:'C/(K<sub>d</sub>+C) = '+fmt(c)+'/('+fmt(kd)+'+'+fmt(c)+') = <span class="mono">'+fmt(occupancy(c,kd))+'</span>. Useful landmarks: C = K<sub>d</sub> is 50%, C = 9\u00d7K<sub>d</sub> is 90%, C = 0.1\u00d7K<sub>d</sub> is 9%. Saturation takes a lot more than one K<sub>d</sub>.'});},
+  r=>{ const kd=rnd(r,0.2,10,0.1), f=pickOne(r,[0.5,0.9,0.99]);
+    return numq({
+      ask:'With K<sub>d</sub> = '+N(fmt(kd)+' nM')+', what free concentration do you need to occupy '+N(fmt(100*f)+'%')+' of the sites?',
+      answer:kd*f/(1-f), unit:'nM', tol:0.04,
+      hint:'Turn C/(K\u2092+C) = f around: C = K\u2092 f/(1\u2212f).',
+      why:'C = K<sub>d</sub>\u00b7f/(1\u2212f) = '+fmt(kd)+' \u00d7 '+fmt(f)+'/'+fmt(1-f)+' = <span class="mono">'+fmt(kd*f/(1-f))+' nM</span>. Note how brutal the last stretch is: 50% needs 1 K<sub>d</sub>, 90% needs 9, 99% needs 99. This is why the last few percent of binding capacity, or of target coverage in a patient, costs so much.'});},
+]},
+
+/* ---------- c4: enzyme kinetics ---------- */
+{id:'c4-half', unit:'c4', label:'Read a K\u2098', gens:[
+  r=>{ const km=rnd(r,10,500,10);
+    return mcq(r, {
+      ask:'An enzyme has K<sub>m</sub> = '+N(km+' \u00b5M')+' for its substrate. What happens at a substrate concentration of exactly '+N(km+' \u00b5M')+'?',
+      right:'The reaction runs at half its maximum rate',
+      wrong:['The reaction runs at its maximum rate','Half the substrate has been used up','The enzyme is half denatured'],
+      why:'K<sub>m</sub> is defined as the substrate concentration giving v = V<sub>max</sub>/2. Put S = K<sub>m</sub> into V<sub>max</sub>S/(K<sub>m</sub>+S) and the fraction is 1/2. The median enzyme has K<sub>m</sub> around 100 \u00b5M (Bar-Even 2011).'});},
+  r=>mcq(r, {
+    ask:'Michaelis\u2013Menten says v = V<sub>max</sub>S/(K<sub>m</sub>+S). Monod says \u03bc = \u03bc<sub>max</sub>S/(K<sub>s</sub>+S). What is the relationship?',
+    right:'Same algebra, different things being measured',
+    wrong:['Monod is derived from thermodynamics, Michaelis\u2013Menten from kinetics','They only agree at low substrate','Monod applies to enzymes and Michaelis\u2013Menten to whole cells'],
+    why:'They are the identical saturating curve. Michaelis\u2013Menten comes from one enzyme\u2019s binding and turnover steps; Monod is an <i>empirical</i> fit to whole-cell growth that happens to take the same shape. Learning the shape once buys you both: half-maximum at S equal to the constant, and a flat plateau well above it.'}),
+]},
+{id:'c4-rate', unit:'c4', label:'Work out a rate', gens:[
+  r=>{ const vmax=rnd(r,10,200,5), km=rnd(r,20,400,10), s=rnd(r,10,900,10);
+    return numq({
+      ask:'An enzyme has V<sub>max</sub> = '+N(vmax+' \u00b5M/s')+' and K<sub>m</sub> = '+N(km+' \u00b5M')+'. What is the rate at '+N(s+' \u00b5M')+' substrate?',
+      answer:mmRate(vmax,s,km), unit:'\u00b5M/s', tol:0.03,
+      hint:'v = V\u2098\u2090\u2093 S/(K\u2098+S). Keep both concentrations in the same unit and they cancel.',
+      why:'v = '+vmax+' \u00d7 '+s+'/('+km+'+'+s+') = <span class="mono">'+fmt(mmRate(vmax,s,km))+' \u00b5M/s</span>, which is '+fmt(100*s/(km+s))+'% of V<sub>max</sub>.'});},
+  r=>{ const kcat=rnd(r,1,100,1), km=rnd(r,10,500,10);
+    return numq({
+      ask:'An enzyme turns over at k<sub>cat</sub> = '+N(kcat+' s\u207b\u00b9')+' with K<sub>m</sub> = '+N(km+' \u00b5M')+'. What is its catalytic efficiency k<sub>cat</sub>/K<sub>m</sub>, in M\u207b\u00b9s\u207b\u00b9?',
+      answer:catEfficiency(kcat, km*1e-6), unit:'M\u207b\u00b9s\u207b\u00b9', tol:0.03,
+      hint:'Put K\u2098 into molar first: '+km+' \u00b5M = '+km+' \u00d7 10\u207b\u2076 M.',
+      why:kcat+'/('+km+'\u00d710\u207b\u2076) = <span class="mono">'+fmt(catEfficiency(kcat,km*1e-6))+' M\u207b\u00b9s\u207b\u00b9</span>. The median enzyme is about 10\u2075 M\u207b\u00b9s\u207b\u00b9 and the diffusion limit \u2014 as fast as the substrate can physically arrive \u2014 is 10\u2078\u201310\u2079 (Bar-Even 2011). Most enzymes are nowhere near perfect.'});},
+]},
+
+/* ---------- c5: pharmacokinetics ---------- */
+{id:'c5-k', unit:'c5', label:'Half-life and rate constant', gens:[
+  r=>{ const th=rnd(r,4,28,1);
+    return numq({
+      ask:'An antibody has a terminal half-life of '+N(th+' days')+'. What is its elimination rate constant k?',
+      answer:kElim(th), unit:'per day', tol:0.03,
+      hint:'Exactly the law you used for cell growth, run backwards: k = ln 2 / t\u00bd.',
+      why:'k = 0.693/'+th+' = <span class="mono">'+fmt(kElim(th),3)+' per day</span>. The same ln 2 that turns a doubling time into \u03bc turns a half-life into k \u2014 one is growth, one is decay, identical arithmetic.'});},
+  r=>{ const th=rnd(r,10,25,1), n=rnd(r,1,4,1);
+    return numq({
+      ask:'A dose gives a starting concentration of 100 mg/L. The half-life is '+N(th+' days')+'. What is left after '+N(fmt(n*th)+' days')+'?',
+      answer:100*Math.pow(0.5,n), unit:'mg/L', tol:0.03,
+      hint:'That is exactly '+n+' half-'+(n===1?'life':'lives')+'. Halve it that many times.',
+      why:fmt(n*th)+' days is '+n+' half-'+(n===1?'life':'lives')+', so 100 \u2192 <span class="mono">'+fmt(100*Math.pow(0.5,n))+' mg/L</span>. Doing it as 100\u00b7e<sup>\u2212kt</sup> gives the same number; counting half-lives is just faster.'});},
+]},
+{id:'c5-dose', unit:'c5', label:'Dose, volume and concentration', gens:[
+  r=>{ const dose=rnd(r,100,800,50), vd=rnd(r,4,16,1);
+    return numq({
+      ask:'A patient gets '+N(dose+' mg')+' of antibody into the vein. Its volume of distribution is '+N(vd+' L')+'. What is the concentration straight after the dose?',
+      answer:dose/vd, unit:'mg/L', tol:0.03,
+      hint:'Volume of distribution is the volume the drug behaves as if it were dissolved in. Concentration = dose / that volume.',
+      why:dose+'/'+vd+' = <span class="mono">'+fmt(dose/vd)+' mg/L</span>. For antibodies V<sub>d</sub> at steady state is 8\u201320 L (Ryman & Meibohm 2017) \u2014 roughly blood plus a bit of tissue, because a 150 kDa protein barely leaves the circulation.'});},
+  r=>{ const th=rnd(r,14,25,1), vd=rnd(r,6,14,1);
+    return numq({
+      ask:'An antibody has a half-life of '+N(th+' days')+' and a volume of distribution of '+N(vd+' L')+'. What is its clearance?',
+      answer:clearance(vd,th), unit:'L/day', tol:0.04,
+      hint:'CL = k \u00d7 V\u2094, and k = ln 2 / t\u00bd.',
+      why:'k = 0.693/'+th+' = '+fmt(kElim(th),3)+' per day, so CL = '+fmt(kElim(th),3)+' \u00d7 '+vd+' = <span class="mono">'+fmt(clearance(vd,th))+' L/day</span>. Reported linear clearance for antibodies is 0.2\u20130.5 L/day (Ryman & Meibohm 2017), so a sensible t\u00bd and V<sub>d</sub> have to land in that window together \u2014 a good check that you have not mixed up the central volume with the steady-state one.'});},
+]},
+
+/* ---------- x1: COT 3502, Euler against the exact answer ---------- */
+{id:'x1-err', unit:'x1', label:'Euler against the exact answer', gens:[
+  r=>{ const td=rnd(r,16,28,1), h=pickOne(r,[12,8,6,4]), T=rnd(r,48,120,24), X0=rnd(r,0.3,1,0.1);
+    const mu=muFromTd(td), e=eulerGrowth(X0,mu,h,T);
+    return numq({
+      ask:'Cells grow with \u03bc = ln2/'+td+' h. Starting at '+N(fmt(X0)+' \u00d7 10\u2076/mL')+', march forward with <b>explicit Euler</b> at a step of '+N(h+' h')+' for '+N(T+' h')+'. What density do you get?',
+      answer:e, unit:'\u00d7 10\u2076 cells/mL', tol:0.03,
+      hint:'Euler is X \u2190 X + h\u00b7\u03bc\u00b7X, repeated '+(T/h)+' times. That is the same as multiplying by (1+h\u03bc) each step.',
+      why:'Each step multiplies by (1 + h\u03bc) = (1 + '+h+'\u00d7'+fmt(mu,4)+') = '+fmt(1+h*mu,5)+'. Over '+(T/h)+' steps: '+fmt(X0)+' \u00d7 '+fmt(1+h*mu,5)+'<sup>'+(T/h)+'</sup> = <span class="mono">'+fmt(e)+'</span>. The exact answer is X\u2080e<sup>\u03bcT</sup> = '+fmt(exactGrowth(X0,mu,T))+', so Euler is low by '+fmt(-100*relError(e,exactGrowth(X0,mu,T)))+'%.'});},
+  r=>mcq(r, {
+    ask:'You solve exponential growth with explicit Euler and a big step. Which way is the answer wrong?',
+    right:'Too low \u2014 Euler undershoots a curve that bends upward',
+    wrong:['Too high \u2014 Euler overshoots','It can go either way at random','It is exact for exponentials'],
+    why:'Euler uses the slope at the <i>start</i> of each step and holds it flat. For a curve bending upward the true slope keeps rising inside the step, so each step falls short and the error compounds. The bioreactor page uses RK4, which samples the slope four times per step and tracks the curve far more closely for the same step size.'}),
+]},
+{id:'x1-step', unit:'x1', label:'Step size and error', gens:[
+  r=>{ const td=rnd(r,18,24,1), T=96, X0=0.5, mu=muFromTd(td);
+    const e1=eulerGrowth(X0,mu,4,T), e2=eulerGrowth(X0,mu,2,T), ex=exactGrowth(X0,mu,T);
+    return mcq(r, {
+      ask:'You halve the Euler step from 4 h to 2 h on a '+T+' h growth run. What happens to the error?',
+      right:'It roughly halves',
+      wrong:['It roughly quarters','It stays the same','It doubles'],
+      why:'Explicit Euler is <b>first order</b>: the error after a fixed time is roughly proportional to the step size. Here the error goes from '+fmt(-100*relError(e1,ex))+'% at h = 4 h to '+fmt(-100*relError(e2,ex))+'% at h = 2 h \u2014 about half. A fourth-order method like RK4 would cut the error by about 16\u00d7 for the same halving, which is why it is worth the extra work per step.'});},
+]},
+
+/* ---------- x2: ECH 3264, Fick and the time to soak a bead ---------- */
+{id:'x2-time', unit:'x2', label:'Diffusion time in a bead', gens:[
+  r=>{ const dp=rnd(r,40,120,5), Rp=dp*1e-4/2, t=diffusionTime(Rp,REF.De);
+    return numq({
+      ask:'A resin bead is '+N(dp+' \u00b5m')+' across and antibody crawls through its pores with D<sub>e</sub> = 2.52 \u00d7 10\u207b\u2078 cm\u00b2/s. Roughly how long does it take to soak to the centre?',
+      answer:t/60, unit:'minutes', tol:0.05,
+      hint:'Characteristic diffusion time is R<sub>p</sub>\u00b2/D\u2091, with R\u209a the <i>radius</i> in cm. '+dp+' \u00b5m = '+fmt(dp*1e-4,4)+' cm across.',
+      why:'R<sub>p</sub> = '+fmt(Rp,4)+' cm, so t \u2248 R<sub>p</sub>\u00b2/D<sub>e</sub> = '+fmt(Rp*Rp,8)+'/2.52\u00d710\u207b\u2078 = '+fmt(t)+' s = <span class="mono">'+fmt(t/60)+' min</span>. Compare that with a 2\u20136 min residence time on the column and you can see the problem at once \u2014 the liquid is gone before the bead is full.'});},
+  r=>{ const f=pickOne(r,[2,3]);
+    return mcq(r, {
+      ask:'You switch to beads '+N(f+'\u00d7')+' smaller in diameter. What happens to the time it takes antibody to reach the centre?',
+      right:'It falls by about '+(f*f)+'\u00d7',
+      wrong:['It falls by about '+f+'\u00d7','It is unchanged','It falls by about '+fmt(Math.sqrt(f))+'\u00d7'],
+      why:'Diffusion time goes as R<sub>p</sub><b>\u00b2</b>/D<sub>e</sub>, so '+f+'\u00d7 smaller beads soak '+(f*f)+'\u00d7 faster. That is the whole reason modern protein A resins use small beads \u2014 and the reason they cost more pressure drop, which goes up as the bead gets smaller too.'});},
+]},
+{id:'x2-fick', unit:'x2', label:'Read Fick\u2019s law', gens:[
+  r=>mcq(r, {
+    ask:'Fick\u2019s first law is J = \u2212D (dC/dx). What is the minus sign doing?',
+    right:'It makes the flux run from high concentration to low',
+    wrong:['It accounts for the porosity of the solid','It makes the units come out right','It marks the flux as a vector'],
+    why:'dC/dx is positive when concentration rises with x, and stuff moves the other way \u2014 downhill. The minus sign encodes that. It is the same bookkeeping as Fourier\u2019s law for heat and Newton\u2019s for momentum, which is why your transport class teaches all three together.'}),
+  r=>dirq(r, {ask:'A protein is replaced by one twice as large. Its diffusivity drops. What happens to the time it needs to reach the centre of the same bead?',
+    right:'It goes up',
+    why:'Time goes as R<sub>p</sub>\u00b2/D<sub>e</sub>, so a smaller D<sub>e</sub> means a longer soak. Bigger molecules diffuse more slowly \u2014 in the Stokes\u2013Einstein picture D is inversely proportional to radius \u2014 and in a porous bead they are hindered further by the pore walls.'}),
+]},
+
+/* ---------- x3: ECH 3101, what a Kd is worth in energy ---------- */
+{id:'x3-dg', unit:'x3', label:'Binding energy from K\u2092', gens:[
+  r=>{ const kd=rnd(r,0.1,50,0.1), dG=dGbind(kd*1e-9, REF.T25);
+    return numq({
+      ask:'A binding interaction has K<sub>d</sub> = '+N(fmt(kd)+' nM')+' at 25 \u00b0C. How much free energy does binding release? Give the size of \u0394G\u00b0 in kJ/mol as a positive number.',
+      answer:-dG, unit:'kJ/mol released', tol:0.03,
+      hint:'\u0394G\u00b0 = RT ln K\u2092, with K\u2092 in <b>mol/L</b> and R = 8.314 \u00d7 10\u207b\u00b3 kJ/(mol\u00b7K). '+fmt(kd)+' nM = '+fmt(kd)+' \u00d7 10\u207b\u2079 M.',
+      why:'RT = 8.314\u00d710\u207b\u00b3 \u00d7 298.15 = '+fmt(R_KJ*REF.T25,4)+' kJ/mol. ln('+fmt(kd)+'\u00d710\u207b\u2079) = '+fmt(Math.log(kd*1e-9),4)+'. \u0394G\u00b0 = <span class="mono">'+fmt(dG)+' kJ/mol</span>, so <span class="mono">'+fmt(-dG)+' kJ/mol</span> is released. Negative \u0394G\u00b0 means binding is favourable, and the tighter the binding the more negative it gets.'});},
+  r=>numq({
+    ask:'How much free energy is a <b>ten-fold</b> improvement in K<sub>d</sub> worth at 25 \u00b0C?',
+    answer:R_KJ*REF.T25*Math.log(10), unit:'kJ/mol', tol:0.03,
+    hint:'\u0394G\u00b0 = RT ln K\u2092, so a factor of ten in K\u2092 shifts \u0394G\u00b0 by RT ln 10.',
+    why:'RT ln 10 = '+fmt(R_KJ*REF.T25,4)+' \u00d7 2.303 = <span class="mono">'+fmt(R_KJ*REF.T25*Math.log(10))+' kJ/mol</span>. That is less than one hydrogen bond\u2019s worth. Every order of magnitude of affinity costs about the same small amount of energy, which is why affinity maturation grinds out ten-fold steps rather than thousand-fold ones.'}),
+]},
+{id:'x3-dir', unit:'x3', label:'Energy and affinity', gens:[
+  r=>dirq(r, {ask:'A protein engineer makes a mutant whose \u0394G\u00b0 of binding is more negative. What happens to K<sub>d</sub>?',
+    right:'It goes down',
+    why:'K<sub>d</sub> = e<sup>\u0394G\u00b0/RT</sup>, so a more negative \u0394G\u00b0 gives a smaller K<sub>d</sub> \u2014 tighter binding. More favourable energy and a lower half-saturation concentration are two ways of saying the same thing.'}),
+]},
+
+/* ---------- x4: CHM 2210, which groups are charged ---------- */
+{id:'x4-charge', unit:'x4', label:'Charged or not at this pH', gens:[
+  r=>{ const g=pickOne(r,['Asp','Glu','His','Lys','Arg','Cys','Tyr']), pH=pickOne(r,[3.5,7.0]);
+    const G=GROUPS[g], charged = G.acid ? deprotonated(pH,G.pKa) : protonated(pH,G.pKa);
+    const yes = charged>0.5;
+    return mcq(r, {
+      ask:'Is the '+G.name+' (pK<sub>a</sub> '+fmt(G.pKa)+') charged at pH '+N(fmt(pH))+'?',
+      right: yes ? 'Yes, mostly charged' : 'No, mostly neutral',
+      wrong: yes ? ['No, mostly neutral','Exactly half charged','Only if the protein is folded'] : ['Yes, mostly charged','Exactly half charged','Only if the protein is folded'],
+      why:'The rule: an <b>acid</b> is charged (\u22121) above its pK<sub>a</sub>, a <b>base</b> is charged (+1) below its pK<sub>a</sub>. '+G.name+' is '+(G.acid?'an acid':'a base')+' with pK<sub>a</sub> '+fmt(G.pKa)+', and the pH is '+fmt(pH)+', so it is '+fmt(100*charged)+'% charged. Two pH units past the pK<sub>a</sub> and it is 99% decided.'});},
+]},
+{id:'x4-rule', unit:'x4', label:'Apply the acid/base rule', gens:[
+  r=>mcq(r, {
+    ask:'Protein A elution drops the pH from 7.4 to 3.5. Which groups change state most over that range?',
+    right:'Histidines \u2014 their pK\u2090 of about 6.0 sits inside the range',
+    wrong:['Lysines \u2014 pK\u2090 10.5','Arginines \u2014 pK\u2090 12.5','Backbone amides \u2014 they have no pK\u2090 in water'],
+    why:'A group only switches when the pH crosses its pK<sub>a</sub>. Lys (10.5) and Arg (12.5) stay protonated the whole way down; Asp (3.65) and Glu (4.25) are partly caught at the bottom. Histidine, at about 6.0, goes from '+fmt(100*protonated(7.4,6))+'% protonated to '+fmt(100*protonated(3.5,6))+'% \u2014 a near-complete flip, and the reason this is where the Fc\u2013protein A interface lets go.'}),
+]},
 ];
 
 /* =======================================================================
@@ -888,10 +1238,37 @@ const CONCEPTS = [
    Order in this array is the order of the ladder.
    ======================================================================= */
 const TRACKS = {
+  bi:{id:'bi', name:'Biologics basics (ECH 4744)', page:''},
   up:{id:'up', name:'Upstream: the bioreactor', page:'bioreactor.html'},
   dp:{id:'dp', name:'Capture: the protein A column', page:'protein-a-capture.html'},
+  xc:{id:'xc', name:'Bridges to your other classes', page:''},
   rv:{id:'rv', name:'Review checkpoints', page:''},
 };
+
+/* =======================================================================
+   3b. Preston's spring classes. Every lesson is tagged with the classes it
+   feeds, so the course can report progress per class and test one class at
+   a time. "covers" is what the class itself covers, from its catalog entry
+   or syllabus; it is not a claim about what this course teaches.
+   ======================================================================= */
+const CLASSES = [
+  {id:'ECH4744', code:'ECH 4744', name:'Pharmaceutical Bioengineering',
+   covers:'Biologics: biomolecules, pH and pK\u2090, binding, protein expression and purification, enzyme kinetics, pharmacokinetics, antibodies.',
+   src:'UF catalog entry, plus the weekly topics of UF\u2019s Spring 2024 ECH 6937 \u201cPharmaceutical Bioengineering\u201d syllabus, which looks like the graduate version of the same class. Not confirmed to match ECH 4744 itself.'},
+  {id:'ECH3264', code:'ECH 3264', name:'Elementary Transport Phenomena',
+   covers:'Flux laws and the conservation equations for mass, energy and momentum, solved macroscopically and microscopically.',
+   src:'UF catalog entry.'},
+  {id:'COT3502', code:'COT 3502', name:'Computer Model Formulation',
+   covers:'Python for engineering models: regression, NumPy, linear and nonlinear systems, numerical integration, ODEs, PDEs.',
+   src:'UF Chemical Engineering Fall 2025 COT 3502 syllabus.'},
+  {id:'ECH3101', code:'ECH 3101', name:'Process Thermodynamics',
+   covers:'First and second laws applied to processes; classical and statistical thermodynamics.',
+   src:'UF catalog entry.'},
+  {id:'CHM2210', code:'CHM 2210', name:'Organic Chemistry 1',
+   covers:'Structure, synthesis and reactions of organic compounds, including acids, bases and pK\u2090.',
+   src:'UF catalog entry.'},
+];
+const CLASS_BY_ID = {}; CLASSES.forEach(c=>CLASS_BY_ID[c.id]=c);
 
 function sliderVals(w){
   const v={}; (w.sliders||[]).forEach(s=>v[s.id]=s.init); return v;
@@ -899,7 +1276,197 @@ function sliderVals(w){
 
 const UNITS = [
 
-{id:'a1', track:'up', title:'What the cells are actually doing', needs:[],
+{id:'c1', track:'bi', classes:['ECH4744','CHM2210'], title:'pH, pK\u2090 and who is carrying a proton', needs:[],
+ one:'One equation decides the charge on every group in a protein, and it is just a ratio.',
+ recall:'Before you read: a group has pK<sub>a</sub> 4.0 and sits in a buffer at pH 7.0. Is it mostly holding its proton, or mostly not? By roughly what ratio?',
+ idea:[
+  'Almost everything a biologic does \u2014 how it folds, what it binds, when it sticks to a resin, when it lets go \u2014 comes back to which of its groups are carrying a proton. There is one equation for that, and you will use it all semester.',
+  'A <b>pK<sub>a</sub></b> is a pH. Specifically, it is the pH at which half the copies of that group are protonated and half are not. That is the entire definition, and it is worth saying out loud, because it makes the equation obvious:',
+  '<div class="eq">fraction protonated = 1 / (1 + 10<sup>pH \u2212 pK\u2090</sup>)</div>',
+  'Written the way organic chemistry writes it, the same statement is <b>Henderson\u2013Hasselbalch</b>: pH = pK<sub>a</sub> + log([A<sup>\u2212</sup>]/[HA]). Each pH unit away from the pK<sub>a</sub> is a factor of ten in that ratio. One unit gets you to 9:1, two to 99:1, three to 999:1. In practice: <b>two pH units past the pK<sub>a</sub> and the group has made up its mind.</b>',
+  'Charge then follows from what kind of group it is. An <b>acid</b> (\u2013COOH, Asp, Glu, Cys, Tyr) is neutral with its proton and \u22121 without it, so it is charged <i>above</i> its pK<sub>a</sub>. A <b>base</b> (\u2013NH<sub>3</sub><sup>+</sup>, His, Lys, Arg) is +1 with its proton and neutral without, so it is charged <i>below</i> its pK<sub>a</sub>.',
+  'Push the sliders below until you can predict the curve before it redraws. The shape never changes \u2014 only where it sits on the pH axis.',
+ ],
+ widget:{
+  title:'The titration curve of one group', hint:'move the pK\u2090 and the curve slides sideways',
+  sliders:[
+   {id:'pKa', label:'pK\u2090 of the group', min:2, max:13, step:0.1, init:6, unit:''},
+   {id:'pH', label:'pH of the buffer', min:1, max:14, step:0.1, init:7.4, unit:''},
+  ],
+  plot:{x:{label:'pH'}, y:{label:'fraction protonated'}},
+  compute:v=>{
+   const pts=[]; for(let i=0;i<=160;i++){ const pH=1+13*i/160; pts.push([pH, protonated(pH,v.pKa)]); }
+   const f=protonated(v.pH,v.pKa), ratio=Math.pow(10, v.pH-v.pKa);
+   return {
+    series:[{pts, cls:'s-main', label:'protonated'}],
+    xMin:1, xMax:14, yMax:1.05, marker:[v.pH, f],
+    refLines:[{y:0.5, label:'half and half \u2014 this is the pK\u2090'}],
+    tiles:[
+     {k:'Protonated', v:fmt(100*f), u:'%', hero:true, d:fmt(100*(1-f))+'% have let go'},
+     {k:'Ratio A\u207b / HA', v:fmt(ratio), u:'', d:'10 to the power (pH \u2212 pK\u2090) = 10 to the power '+fmt(v.pH-v.pKa,2)},
+     {k:'If it is an acid', v:fmt(-(1-f),2), u:'charge', d:'neutral when protonated, \u22121 when not'},
+     {k:'If it is a base', v:'+'+fmt(f,2), u:'charge', d:'+1 when protonated, neutral when not'},
+    ]};
+  }},
+ concepts:['c1-half','c1-frac','c1-dir']},
+
+{id:'c2', track:'bi', classes:['ECH4744','CHM2210'], title:'Net charge and the pI', needs:['c1'],
+ one:'Add up every group\u2019s charge and you get the one number that decides how a protein behaves in a column.',
+ recall:'Before you read: a peptide has one Lys and one Asp, plus its two ends. Which way does its net charge go as you raise the pH from 2 to 12 \u2014 up, down, or neither?',
+ idea:[
+  'A protein has many ionisable groups at once. Its <b>net charge</b> at a given pH is just the sum of what each one is carrying, and each one follows the curve from the last lesson. No new physics, only bookkeeping.',
+  '<div class="eq">z(pH) = \u03a3<sub>bases</sub> (fraction protonated) \u2212 \u03a3<sub>acids</sub> (fraction deprotonated)</div>',
+  'Because every group loses protons as the pH rises, net charge <b>always falls</b> with pH. It starts out positive at low pH, where everything that can hold a proton is holding one, and ends up negative at high pH. Somewhere in between it crosses zero.',
+  'That crossing point is the <b>isoelectric point, pI</b>. It is the pH at which the protein carries no net charge \u2014 which is also where it is least soluble (nothing is pushing neighbouring molecules apart) and where it binds nothing on an ion exchanger.',
+  'The pI is the thing you look up before designing a polishing step. Most antibodies have a pI around 8\u20139, so at a neutral pH of about 7 they are still positive and will bind a cation exchanger. Host-cell proteins are mostly acidic, with lower pIs, so at the same pH they are negative and flow past. That difference is the whole separation.',
+  'Build a peptide below and watch where its curve crosses zero.',
+ ],
+ widget:{
+  title:'Net charge against pH', hint:'add side chains and watch the pI move',
+  sliders:[
+   {id:'nAcid', label:'Asp / Glu side chains', min:0, max:6, step:1, init:2, unit:'acidic'},
+   {id:'nBase', label:'Lys / Arg side chains', min:0, max:6, step:1, init:2, unit:'basic'},
+   {id:'nHis', label:'His side chains', min:0, max:4, step:1, init:1, unit:'histidines'},
+   {id:'pH', label:'pH of the buffer', min:1, max:14, step:0.1, init:7, unit:''},
+  ],
+  plot:{x:{label:'pH'}, y:{label:'net charge'}},
+  compute:v=>{
+   const gs=['Cterm','Nterm'];
+   for(let i=0;i<v.nAcid;i++) gs.push('Asp');
+   for(let i=0;i<v.nBase;i++) gs.push('Lys');
+   for(let i=0;i<v.nHis;i++) gs.push('His');
+   const pts=[]; let lo=0, hi=0;
+   for(let i=0;i<=160;i++){ const pH=1+13*i/160, z=netCharge(pH,gs); pts.push([pH,z]); lo=Math.min(lo,z); hi=Math.max(hi,z); }
+   const z=netCharge(v.pH,gs), p=pI(gs);
+   return {
+    series:[{pts, cls:'s-main', label:'net charge'}],
+    xMin:1, xMax:14, yMin:Math.floor(lo)-0.5, yMax:Math.ceil(hi)+0.5, marker:[v.pH, z],
+    refLines:[{y:0, label:'zero \u2014 this pH is the pI'}],
+    tiles:[
+     {k:'Net charge at pH '+fmt(v.pH), v:Math.abs(z)<0.005 ? '0.00' : (z>0?'+':'')+fmt(z,2), u:'', hero:true, d:z>0.2?'positive \u2014 would bind a cation exchanger':z<-0.2?'negative \u2014 would bind an anion exchanger':'near zero \u2014 binds neither, and least soluble'},
+     {k:'Isoelectric point', v:fmt(p,3), u:'pH', d:'where the curve crosses zero'},
+     {k:'Groups counted', v:fmt(gs.length,2), u:'ionisable', d:v.nAcid+' acidic, '+(v.nBase+v.nHis)+' basic side chains, plus both ends'},
+    ]};
+  }},
+ concepts:['c2-charge','c2-pi','c2-dir']},
+
+{id:'c3', track:'bi', classes:['ECH4744'], title:'Binding: what a K\u2092 buys you', needs:['c2'],
+ one:'One number describes every binding event in the course, and the same curve keeps coming back.',
+ recall:'Before you read: a drug binds its target with K<sub>d</sub> = 1 nM. Roughly what free concentration do you need to keep 90% of the target occupied?',
+ idea:[
+  'A biologic works by binding something: an antibody binds its antigen, protein A binds the antibody\u2019s Fc, an enzyme binds its substrate. All of it reduces to one equilibrium, A + B \u21cc AB, and one constant.',
+  'The <b>dissociation constant K<sub>d</sub></b> is a concentration, in M or nM. It is the free concentration at which half the binding sites are occupied:',
+  '<div class="eq">occupancy = C / (K<sub>d</sub> + C)</div>',
+  'A <b>smaller</b> K<sub>d</sub> means <b>tighter</b> binding, which trips people up the first few times. Therapeutic antibodies are usually engineered into the 0.1\u201310 nM range; protein A holds Fc at a similar strength, which is why the capture step works at all.',
+  'The curve has a mean streak you should commit to memory. To go from 50% to 90% occupancy you need nine times the concentration; to reach 99%, ninety-nine times. Saturating anything is expensive, whether you are filling a chromatography column or keeping a target covered in a patient between doses.',
+  'You have seen this curve before \u2014 it is the Langmuir isotherm from the capture page, and in the next lesson it will be Michaelis\u2013Menten. Same algebra, three different jobs.',
+ ],
+ widget:{
+  title:'Occupancy against free concentration', hint:'the last 10% costs more than the first 90%',
+  sliders:[
+   {id:'Kd', label:'K\u2092', min:0.05, max:20, step:0.05, init:1, unit:'nM'},
+   {id:'C', label:'Free concentration', min:0.05, max:100, step:0.05, init:1, unit:'nM'},
+  ],
+  plot:{x:{label:'free concentration, nM'}, y:{label:'fraction of sites occupied'}},
+  compute:v=>{
+   const pts=[]; for(let i=0;i<=160;i++){ const C=100*i/160; pts.push([C, occupancy(C,v.Kd)]); }
+   const f=occupancy(v.C,v.Kd);
+   return {
+    series:[{pts, cls:'s-main', label:'occupancy'}],
+    xMax:100, yMax:1.05, marker:[v.C, f],
+    refLines:[{y:0.5, label:'half full \u2014 this concentration is the K\u2092'}],
+    tiles:[
+     {k:'Sites occupied', v:fmt(100*f), u:'%', hero:true, d:'at '+fmt(v.C)+' nM free'},
+     {k:'To reach 90%', v:fmt(9*v.Kd), u:'nM', d:'nine times the K\u2092'},
+     {k:'To reach 99%', v:fmt(99*v.Kd), u:'nM', d:'ninety-nine times the K\u2092'},
+     {k:'K\u2092 in mass units', v:fmt(nmToMgml(v.Kd),3), u:'mg/mL', d:'for a 150 kDa antibody'},
+    ]};
+  }},
+ concepts:['c3-read','c3-frac']},
+
+{id:'c4', track:'bi', classes:['ECH4744'], title:'Enzymes: the same curve, a third time', needs:['c3'],
+ one:'Michaelis\u2013Menten is the binding curve with a turnover step bolted on the end.',
+ recall:'Before you read: you have met a saturating curve twice now \u2014 the Monod growth curve and the binding isotherm. What do you expect the enzyme version to look like, and what would its half-saturation constant mean?',
+ idea:[
+  'An enzyme grabs its substrate, does something to it, and lets the product go. Write that out as binding followed by turnover, assume the bound complex is at a steady state, and you get <b>Michaelis\u2013Menten</b>:',
+  '<div class="eq">v = V<sub>max</sub> \u00b7 S / (K<sub>m</sub> + S)</div>',
+  '<b>K<sub>m</sub></b> is the substrate concentration giving half the maximum rate \u2014 same role as K<sub>d</sub> in binding and K<sub>s</sub> in Monod. <b>V<sub>max</sub></b> = k<sub>cat</sub>[E]: the turnover number times how much enzyme you have. k<sub>cat</sub> is reactions per enzyme per second, so it is the enzyme\u2019s own speed limit, independent of how much of it is in the tube.',
+  'Divide the two and you get <b>k<sub>cat</sub>/K<sub>m</sub></b>, the catalytic efficiency, in M<sup>\u22121</sup>s<sup>\u22121</sup>. It tells you how well the enzyme works when substrate is scarce, which is the situation most enzymes actually live in. The median enzyme manages about 10<sup>5</sup> M<sup>\u22121</sup>s<sup>\u22121</sup>, with a median k<sub>cat</sub> near 10 s<sup>\u22121</sup> and a median K<sub>m</sub> near 100 \u00b5M (Bar-Even 2011). A handful of enzymes reach 10<sup>8</sup>\u201310<sup>9</sup>, the rate at which substrate can physically diffuse into the active site \u2014 you cannot beat that, so it is called catalytic perfection.',
+  'Here is the thing worth carrying out of this lesson: the Monod curve from the bioreactor track is this same expression with different letters, fitted to a whole cell instead of derived from one enzyme. Learn the shape once and you have three lessons for the price of one.',
+ ],
+ widget:{
+  title:'Rate against substrate', hint:'identical shape to Monod and to the isotherm',
+  sliders:[
+   {id:'kcat', label:'k\u1d9c\u1d43\u1d57, turnover number', min:1, max:200, step:1, init:10, unit:'per second'},
+   {id:'E', label:'Enzyme concentration', min:0.1, max:5, step:0.1, init:1, unit:'\u00b5M'},
+   {id:'Km', label:'K\u2098', min:10, max:600, step:10, init:100, unit:'\u00b5M'},
+   {id:'S', label:'Substrate right now', min:5, max:1500, step:5, init:100, unit:'\u00b5M'},
+  ],
+  plot:{x:{label:'substrate, \u00b5M'}, y:{label:'rate, \u00b5M/s'}},
+  compute:v=>{
+   const Vmax=mmVmax(v.kcat, v.E);
+   const pts=[]; for(let i=0;i<=160;i++){ const S=1500*i/160; pts.push([S, mmRate(Vmax,S,v.Km)]); }
+   const rate=mmRate(Vmax,v.S,v.Km);
+   return {
+    series:[{pts, cls:'s-main', label:'v'}],
+    xMax:1500, yMax:Vmax*1.08, marker:[v.S, rate],
+    refLines:[{y:Vmax/2, label:'half V\u2098\u2090\u2093 \u2014 reached at S = K\u2098'}],
+    tiles:[
+     {k:'Rate now', v:fmt(rate), u:'\u00b5M/s', hero:true, d:fmt(100*v.S/(v.Km+v.S))+'% of V\u2098\u2090\u2093'},
+     {k:'V\u2098\u2090\u2093 = k\u1d9c\u1d43\u1d57[E]', v:fmt(Vmax), u:'\u00b5M/s'},
+     {k:'Catalytic efficiency', v:fmt(catEfficiency(v.kcat, v.Km*1e-6)), u:'M\u207b\u00b9s\u207b\u00b9', d:'median enzyme is about 10\u2075; the diffusion limit is 10\u2078\u201310\u2079'},
+    ]};
+  }},
+ concepts:['c4-half','c4-rate']},
+
+{id:'c5', track:'bi', classes:['ECH4744'], title:'Where the drug goes: one-compartment PK', needs:['c4'],
+ one:'Making the molecule is half the job; the other half is how long it survives in a patient.',
+ recall:'Before you read: an antibody has a half-life of 21 days. If you dose every 3 weeks, roughly what fraction of each dose is still around when the next one arrives?',
+ idea:[
+  'A biologic is a product, and the number that decides the dose and the schedule is not the titer \u2014 it is how fast the body clears it. The simplest useful picture treats the whole body as one well-mixed tank.',
+  'Push a dose D into a volume V<sub>d</sub> and it starts at D/V<sub>d</sub>. It then decays exponentially at a rate k:',
+  '<div class="eq">C(t) = (D / V<sub>d</sub>) e<sup>\u2212kt</sup> &nbsp;&nbsp;&nbsp; k = ln 2 / t<sub>\u00bd</sub> &nbsp;&nbsp;&nbsp; CL = k \u00b7 V<sub>d</sub></div>',
+  'That <b>ln 2 / t<sub>\u00bd</sub></b> should look familiar. It is the same relation you used to turn a doubling time into \u03bc, run in reverse \u2014 growth and decay are the same arithmetic with the sign flipped.',
+  '<b>Clearance</b> CL is volume cleared of drug per unit time, in L/day. It is the number that scales with physiology, so it is what people compare across drugs and patients.',
+  'Antibodies are unusual drugs. A 150 kDa protein barely leaves the bloodstream, so V<sub>d</sub> at steady state is only 8\u201320 L \u2014 close to the body\u2019s water in and around the blood, not the ~40 L a small molecule gets. And IgG1 is recycled by the FcRn receptor instead of being digested, which gives it a terminal half-life of 18\u201321 days against hours for most small molecules (Ryman & Meibohm 2017). That recycling is why antibody drugs can be dosed every few weeks, and it is the reason the Fc \u2014 the same piece protein A grabs in step 3 \u2014 matters as much as the binding arms.',
+ ],
+ widget:{
+  title:'Concentration after a dose', hint:'try dosing every 21 days against every 7',
+  sliders:[
+   {id:'dose', label:'Dose', min:50, max:1000, step:25, init:350, unit:'mg'},
+   {id:'Vd', label:'Volume of distribution', min:3, max:20, step:0.5, init:8, unit:'L'},
+   {id:'th', label:'Half-life', min:1, max:30, step:0.5, init:21, unit:'days'},
+   {id:'tgt', label:'Target trough', min:1, max:60, step:1, init:10, unit:'mg/L'},
+  ],
+  plot:{x:{label:'days after the dose'}, y:{label:'concentration, mg/L'}},
+  compute:v=>{
+   const C0=v.dose/v.Vd, pts=[];
+   for(let i=0;i<=160;i++){ const t=84*i/160; pts.push([t, pkConc(v.dose,v.Vd,t,v.th)]); }
+   const k=kElim(v.th);
+   const tAbove = C0>v.tgt ? Math.log(C0/v.tgt)/k : 0;
+   return {
+    series:[{pts, cls:'s-main', label:'concentration'}],
+    xMax:84, yMax:C0*1.08, marker:[Math.min(84,tAbove), Math.max(v.tgt, pkConc(v.dose,v.Vd,Math.min(84,tAbove),v.th))],
+    refLines:[{y:v.tgt, label:'target trough'}],
+    tiles:[
+     {k:'Days above target', v:tAbove>0?fmt(tAbove):'0', u:'days', hero:true, d:tAbove>=21?'a three-week schedule holds':'you would have to dose more often, or dose more'},
+     {k:'Start concentration', v:fmt(C0), u:'mg/L', d:'dose divided by V\u2094'},
+     {k:'Clearance', v:fmt(clearance(v.Vd,v.th),3), u:'L/day', d:'reported range for antibodies is 0.2\u20130.5 L/day'},
+     {k:'Left after 21 days', v:fmt(pkConc(v.dose,v.Vd,21,v.th)), u:'mg/L', d:fmt(100*Math.exp(-k*21))+'% of the starting level'},
+    ]};
+  }},
+ concepts:['c5-k','c5-dose']},
+
+{id:'Rb', track:'rv', classes:[], kind:'review', title:'Review: biologics basics', needs:['c5'],
+ covers:['c1','c2','c3','c4','c5'], n:8,
+ one:'Mixed questions from all five ECH 4744 lessons. No new ideas.',
+ idea:[
+  'Everything here comes from the biologics lessons you have already cleared, shuffled together with fresh numbers.',
+  'Watch for the three places the same saturating curve turns up \u2014 binding, enzymes, and (on the upstream track) growth. Telling them apart from the wording of a question is most of the skill.',
+  'Anything you get wrong goes back into the review queue and will come round again.',
+ ]},
+
+{id:'a1', track:'up', classes:['ECH4744'], title:'What the cells are actually doing', needs:[],
  one:'Antibody comes from cells, one molecule at a time. Everything else is bookkeeping.',
  recall:'Before you read: a cell makes antibody at some rate. What three numbers would you need to turn that rate into a titer in g/L?',
  idea:[
@@ -925,7 +1492,7 @@ const UNITS = [
   }},
  concepts:['a1-units','a1-titer','a1-dir']},
 
-{id:'a2', track:'up', title:'Growth: doubling time and \u03bc', needs:['a1'],
+{id:'a2', track:'up', classes:['ECH4744','COT3502'], title:'Growth: doubling time and \u03bc', needs:['a1'],
  one:'Cell number is set by one rate constant, and the arithmetic is powers of two.',
  recall:'Before you read: cells double every 20 hours. Roughly how many cells will one cell have become after three days \u2014 ten, a hundred, or a thousand?',
  idea:[
@@ -958,7 +1525,7 @@ const UNITS = [
   }},
  concepts:['a2-td','a2-doublings','a2-dir']},
 
-{id:'a3', track:'up', title:'Food: the Monod curve', needs:['a2'],
+{id:'a3', track:'up', classes:['ECH4744','COT3502'], title:'Food: the Monod curve', needs:['a2'],
  one:'Growth slows when food runs low, and the shape of that slowdown explains the crash.',
  recall:'Before you read: glucose falls through a batch. Would you expect the growth rate to fall smoothly with it, or stay flat and then drop off a cliff?',
  idea:[
@@ -992,7 +1559,7 @@ const UNITS = [
   }},
  concepts:['a3-half','a3-num','a3-shape']},
 
-{id:'a4', track:'up', title:'Air: supply against demand', needs:['a3'],
+{id:'a4', track:'up', classes:['ECH3264','ECH3101'], title:'Air: supply against demand', needs:['a3'],
  one:'Oxygen is the limit you hit first at scale, because the broth holds so little of it.',
  recall:'Before you read: water at 37 \u00b0C in contact with air holds about 0.21 mmol of oxygen per litre. A dense culture burns a few mmol per litre every hour. How long would the dissolved oxygen last if the bubbles stopped?',
  idea:[
@@ -1029,7 +1596,7 @@ const UNITS = [
   }},
  concepts:['a4-ceiling','a4-driving','a4-balance']},
 
-{id:'a5', track:'up', title:'Two ceilings, and which one bites', needs:['a4'],
+{id:'a5', track:'up', classes:['ECH3264'], title:'Two ceilings, and which one bites', needs:['a4'],
  one:'Food and air each cap the culture. Only the lower cap matters.',
  recall:'Before you read: you have worked out that the glucose could build 6 million cells/mL and the bubbles could feed 4 million. What is the culture going to do?',
  idea:[
@@ -1062,7 +1629,7 @@ const UNITS = [
   }},
  concepts:['a5-yield','a5-limiting']},
 
-{id:'R1', track:'rv', kind:'review', title:'Review: the whole bioreactor', needs:['a5'],
+{id:'R1', track:'rv', classes:[], kind:'review', title:'Review: the whole bioreactor', needs:['a5'],
  covers:['a1','a2','a3','a4','a5'], n:8,
  one:'Mixed questions from all five upstream lessons. No new ideas.',
  idea:[
@@ -1071,7 +1638,7 @@ const UNITS = [
   'Anything you get wrong goes back into the review queue and will come round again.',
  ]},
 
-{id:'b1', track:'dp', title:'Why protein A works at all', needs:['R1'],
+{id:'b1', track:'dp', classes:['ECH4744'], title:'Why protein A works at all', needs:['R1'],
  one:'One sticky patch, shared by every IgG, and nothing else in the broth has it.',
  recall:'Before you read: your harvest is maybe 2% antibody and 98% other protein. How would you fish out just the antibody, in one step?',
  idea:[
@@ -1083,7 +1650,7 @@ const UNITS = [
  ],
  concepts:['b1-binds','b1-pass']},
 
-{id:'b2', track:'dp', title:'Capacity, and the units it hides in', needs:['b1'],
+{id:'b2', track:'dp', classes:['ECH4744'], title:'Capacity, and the units it hides in', needs:['b1'],
  one:'Capacity is per mL of packed resin. Read that unit wrong and every later number is wrong.',
  recall:'Before you read: a resin is quoted at 65 mg/mL. Per mL of what? Guess before you look.',
  idea:[
@@ -1109,7 +1676,7 @@ const UNITS = [
   }},
  concepts:['b2-units','b2-size']},
 
-{id:'b3', track:'dp', title:'The isotherm: how full the sites get', needs:['b2'],
+{id:'b3', track:'dp', classes:['ECH4744','ECH3101'], title:'The isotherm: how full the sites get', needs:['b2'],
  one:'q* = q\u2098\u2090\u2093 C/(K\u2091+C). Two numbers describe a resin, and one of them is a concentration.',
  recall:'Before you read: you have a fixed number of binding sites and a solution of antibody. If you double the antibody concentration, do you expect double the binding?',
  idea:[
@@ -1143,7 +1710,7 @@ const UNITS = [
   }},
  concepts:['b3-half','b3-num','b3-plateau']},
 
-{id:'b4', track:'dp', title:'nM or mg/mL: the same thing, twice', needs:['b3'],
+{id:'b4', track:'dp', classes:['ECH4744'], title:'nM or mg/mL: the same thing, twice', needs:['b3'],
  one:'One multiplication by 150,000 separates the binding literature from the plant floor.',
  recall:'Before you read: is 100 nM of IgG more or less concentrated than 0.1 mg/mL? Commit to an answer.',
  idea:[
@@ -1166,7 +1733,7 @@ const UNITS = [
   ]})},
  concepts:['b4-convert','b4-why']},
 
-{id:'b5', track:'dp', title:'The column clock: CV and residence time', needs:['b4'],
+{id:'b5', track:'dp', classes:['ECH3264'], title:'The column clock: CV and residence time', needs:['b4'],
  one:'Column volumes make a 1 mL column and a 100 L column speak the same language.',
  recall:'Before you read: why might a chromatographer describe a load as "15 column volumes" rather than "7.5 litres"?',
  idea:[
@@ -1194,7 +1761,7 @@ const UNITS = [
   }},
  concepts:['b5-rt','b5-load']},
 
-{id:'R2', track:'rv', kind:'review', title:'Review: upstream meets capture', needs:['b5'],
+{id:'R2', track:'rv', classes:[], kind:'review', title:'Review: upstream meets capture', needs:['b5'],
  covers:['a1','a2','a3','a4','a5','b1','b2','b3','b4','b5'], n:10,
  one:'Ten mixed questions across both tracks so far, interleaved on purpose.',
  idea:[
@@ -1203,7 +1770,7 @@ const UNITS = [
   'Two shapes should be starting to rhyme by now: S/(K<sub>s</sub>+S) and C/(K<sub>d</sub>+C). Same algebra, same story about limited places being filled.',
  ]},
 
-{id:'b6', track:'dp', title:'Breakthrough: why a curve, not a cliff', needs:['R2'],
+{id:'b6', track:'dp', classes:['ECH3264','COT3502'], title:'Breakthrough: why a curve, not a cliff', needs:['R2'],
  one:'The perfect column breaks through all at once. Real beads are slow, and the front smears.',
  recall:'Before you read: a column\u2019s resin is empty at the start and full at the end. Sketch what the antibody concentration leaving the outlet does over the load.',
  idea:[
@@ -1238,7 +1805,7 @@ const UNITS = [
   }},
  concepts:['b6-shock','b6-smear']},
 
-{id:'b7', track:'dp', title:'DBC\u2081\u2080 and the capacity you waste', needs:['b6'],
+{id:'b7', track:'dp', classes:['ECH3264'], title:'DBC\u2081\u2080 and the capacity you waste', needs:['b6'],
  one:'You must stop loading early, and how early decides what fraction of the resin you paid for gets used.',
  recall:'Before you read: if you keep loading past breakthrough, antibody goes out with the waste. Why not just stop the instant any appears at all?',
  idea:[
@@ -1273,7 +1840,7 @@ const UNITS = [
   }},
  concepts:['b7-def','b7-util']},
 
-{id:'b8', track:'dp', title:'Speed costs capacity', needs:['b7'],
+{id:'b8', track:'dp', classes:['ECH3264'], title:'Speed costs capacity', needs:['b7'],
  one:'One dimensionless group, k\u03c4, decides whether the beads can keep up with the flow.',
  recall:'Before you read: you halve the residence time. Beads fill at the same rate as before. What has to give?',
  idea:[
@@ -1304,7 +1871,7 @@ const UNITS = [
   }},
  concepts:['b8-tradeoff','b8-ktau']},
 
-{id:'b9', track:'dp', title:'Letting go: elution at low pH', needs:['b8'],
+{id:'b9', track:'dp', classes:['ECH4744','CHM2210'], title:'Letting go: elution at low pH', needs:['b8'],
  one:'A handful of histidines pick up protons, the grip fails, and the antibody comes off concentrated.',
  recall:'Before you read: the bond is strong enough to hold antibody through a whole wash. How do you get it to let go without wrecking the antibody?',
  idea:[
@@ -1336,7 +1903,7 @@ const UNITS = [
   }},
  concepts:['b9-ph','b9-hold']},
 
-{id:'R3', track:'rv', kind:'review', title:'Final review: both steps end to end', needs:['b9'],
+{id:'R3', track:'rv', classes:[], kind:'review', title:'Final review: both steps end to end', needs:['b9'],
  covers:['a1','a2','a3','a4','a5','b1','b2','b3','b4','b5','b6','b7','b8','b9'], n:12,
  one:'Twelve questions drawn from everything. Pass this and you have the whole of both pages.',
  idea:[
@@ -1344,6 +1911,140 @@ const UNITS = [
   'If you can hold all of this at once you can read both model pages as an engineer rather than a tourist: you know what every slider does before you touch it, and you can tell when a number looks wrong.',
   'Whatever you miss goes back into the review queue, spaced further out each time you get it right. Coming back in a few days and still knowing it is the only real test.',
  ]},
+
+{id:'x1', track:'xc', classes:['COT3502'], title:'COT 3502: Euler, RK4 and why the step size matters', needs:['a2'],
+ one:'Every model on these pages is an ODE solved numerically, and the solver you pick changes the answer.',
+ recall:'Before you read: you march exponential growth forward in big steps using the slope at the start of each step. Will your answer come out too high or too low?',
+ idea:[
+  'The bioreactor page does not have a formula for the cell curve. It has four coupled differential equations \u2014 cells, glucose, oxygen, antibody \u2014 and it marches them forward in small steps. That marching is what COT 3502 is about, and it is worth seeing on a model you already understand.',
+  'The simplest marcher is <b>explicit Euler</b>. Take the slope where you are, pretend it holds for the whole step, and move:',
+  '<div class="eq">X<sub>n+1</sub> = X<sub>n</sub> + h \u00b7 f(X<sub>n</sub>) &nbsp;&nbsp;&nbsp; here f(X) = \u03bcX</div>',
+  'For growth we know the exact answer, X<sub>0</sub>e<sup>\u03bct</sup>, so we can see exactly how wrong Euler is. It always comes out <b>low</b>, because the true slope keeps rising inside each step while Euler holds it flat. Euler is <b>first order</b>: halve the step and you roughly halve the error.',
+  '<b>RK4</b> \u2014 what the bioreactor page actually uses \u2014 samples the slope four times inside each step and combines them. It is <b>fourth order</b>: halve the step and the error drops by about 16\u00d7. Four times the work per step buys you a far bigger step for the same accuracy, which is why nobody ships Euler.',
+  'There is a second reason to care, and it will come up in your class as <b>stiffness</b>. When one process in a system is much faster than the others \u2014 here, oxygen equilibrating in minutes while cells grow over days \u2014 an explicit method has to take steps short enough for the <i>fastest</i> one or it blows up. Push the step below hard and watch the error.',
+ ],
+ widget:{
+  title:'Euler against the exact curve', hint:'drag the step size and watch the gap open',
+  sliders:[
+   {id:'td', label:'Doubling time', min:12, max:40, step:0.5, init:20, unit:'hours'},
+   {id:'h', label:'Euler step size', min:0.25, max:12, step:0.25, init:6, unit:'hours'},
+   {id:'T', label:'Time simulated', min:24, max:168, step:12, init:96, unit:'hours'},
+  ],
+  plot:{x:{label:'hours'}, y:{label:'\u00d7 10\u2076 cells/mL'}},
+  compute:v=>{
+   const mu=muFromTd(v.td), X0=0.5;
+   const ex=[]; for(let i=0;i<=160;i++){ const t=v.T*i/160; ex.push([t, exactGrowth(X0,mu,t)]); }
+   const eu=[]; let X=X0;
+   for(let t=0; t<=v.T+1e-9; t+=v.h){ eu.push([t,X]); X += v.h*mu*X; }
+   const endE=eulerGrowth(X0,mu,v.h,v.T), endX=exactGrowth(X0,mu,v.T);
+   const err=relError(endE,endX);
+   const halfErr=relError(eulerGrowth(X0,mu,v.h/2,v.T), endX);
+   return {
+    series:[{pts:ex, cls:'s-main', label:'exact, X\u2080e^(\u03bct)'}, {pts:eu, cls:'s-alt', label:'explicit Euler'}],
+    xMax:v.T, yMax:endX*1.08, marker:[v.T, endE],
+    tiles:[
+     {k:'Euler error', v:fmt(100*err,3), u:'%', hero:true, d:'Euler ends at '+fmt(endE)+' against the exact '+fmt(endX)},
+     {k:'Steps taken', v:fmt(Math.round(v.T/v.h),4), u:'', d:'at h = '+fmt(v.h)+' h'},
+     {k:'Error at half the step', v:fmt(100*halfErr,3), u:'%', d:'about half as big \u2014 Euler is first order'},
+     {k:'Growth rate \u03bc', v:fmt(mu,3), u:'per hour'},
+    ]};
+  }},
+ concepts:['x1-err','x1-step']},
+
+{id:'x2', track:'xc', classes:['ECH3264'], title:'ECH 3264: Fick\u2019s law inside a resin bead', needs:['b8'],
+ one:'The capture step is a transport problem, and R<sub>p</sub>\u00b2/D\u2091 is the number that decides it.',
+ recall:'Before you read: antibody has to diffuse into a bead 85 \u00b5m across, and the liquid is only on the column for about 4 minutes. Which of those two times is longer?',
+ idea:[
+  'Transport phenomena is three laws with the same shape: Fourier for heat, Newton for momentum, and <b>Fick</b> for mass. Each says a flux runs downhill in proportion to a gradient:',
+  '<div class="eq">J = \u2212D<sub>e</sub> (dC/dx)</div>',
+  'The minus sign is the downhill part. D<sub>e</sub> here is the <b>effective</b> diffusivity: not free diffusion in water, but the hindered crawl through a bead\u2019s pores, slowed by the tortuous path and by walls close enough to drag on a 150 kDa protein. The capture page fits it at 2.52 \u00d7 10<sup>\u22128</sup> cm\u00b2/s, about a fiftieth of free diffusion.',
+  'You rarely need to solve the diffusion equation inside the bead to know what will happen. Scale it instead. The only length is the bead radius R<sub>p</sub> and the only transport property is D<sub>e</sub>, so the time to soak the bead has to be:',
+  '<div class="eq">t<sub>diff</sub> \u2248 R<sub>p</sub>\u00b2 / D<sub>e</sub></div>',
+  'That squared radius is the whole story of chromatography resin design. Halve the bead and it fills four times faster \u2014 at the price of a pressure drop that climbs as the particles get smaller.',
+  'Now compare t<sub>diff</sub> with the <b>residence time</b> \u03c4, how long the liquid is actually in the column. If \u03c4 is much shorter than t<sub>diff</sub>, the liquid leaves before the beads are full, and you lose capacity. That ratio is the thing the \u201cspeed costs capacity\u201d lesson was showing you empirically \u2014 here is where it comes from.',
+ ],
+ widget:{
+  title:'Soak time against residence time', hint:'the squared radius does the damage',
+  sliders:[
+   {id:'dp', label:'Bead diameter', min:30, max:150, step:5, init:85, unit:'\u00b5m'},
+   {id:'De', label:'Effective diffusivity', min:0.5, max:8, step:0.1, init:2.52, unit:'\u00d710\u207b\u2078 cm\u00b2/s'},
+   {id:'tau', label:'Residence time on the column', min:1, max:12, step:0.5, init:6, unit:'minutes'},
+  ],
+  plot:{x:{label:'bead diameter, \u00b5m'}, y:{label:'soak time, minutes'}},
+  compute:v=>{
+   const De=v.De*1e-8;
+   const pts=[]; for(let i=0;i<=160;i++){ const dp=30+120*i/160; pts.push([dp, diffusionTime(dp*1e-4/2, De)/60]); }
+   const t=diffusionTime(v.dp*1e-4/2, De)/60;
+   return {
+    series:[{pts, cls:'s-main', label:'R\u209a\u00b2/D\u2091'}],
+    xMin:30, xMax:150, yMax:Math.max(t,diffusionTime(150e-4/2,De)/60)*1.08, marker:[v.dp, t],
+    refLines:[{y:v.tau, label:'residence time \u2014 how long the liquid stays'}],
+    tiles:[
+     {k:'Time to soak a bead', v:fmt(t), u:'minutes', hero:true, d:'R\u209a = '+fmt(v.dp/2)+' \u00b5m = '+fmt(v.dp*1e-4/2,4)+' cm'},
+     {k:'Soak time / residence time', v:fmt(t/v.tau), u:'', d:t/v.tau>1?'the liquid leaves before the beads fill \u2014 you will not get full capacity':'the beads have time to fill \u2014 close to equilibrium capacity'},
+     {k:'If the beads were half the size', v:fmt(t/4), u:'minutes', d:'four times faster, because the radius is squared'},
+    ]};
+  }},
+ concepts:['x2-time','x2-fick']},
+
+{id:'x3', track:'xc', classes:['ECH3101'], title:'ECH 3101: what a K\u2092 is worth in energy', needs:['c3'],
+ one:'An equilibrium constant and a free energy are the same statement in different units.',
+ recall:'Before you read: an engineer improves a binder tenfold, from 10 nM to 1 nM. Does that take a lot of extra binding energy, or a little?',
+ idea:[
+  'Thermodynamics connects every equilibrium constant to a free energy change. For binding, with K<sub>d</sub> in mol/L:',
+  '<div class="eq">\u0394G\u00b0 = R T ln K<sub>d</sub></div>',
+  'R is 8.314 J/(mol\u00b7K), or 8.314 \u00d7 10<sup>\u22123</sup> kJ/(mol\u00b7K), and at 25 \u00b0C the product RT is about 2.48 kJ/mol. Because K<sub>d</sub> for a decent binder is a very small number, its logarithm is strongly negative, and so is \u0394G\u00b0 \u2014 binding is favourable.',
+  'Two things are worth taking from this. First, the <b>logarithm</b> means affinity and energy are not proportional. A tenfold improvement in K<sub>d</sub> is worth RT ln 10 = 5.7 kJ/mol at 25 \u00b0C, and that is the same 5.7 kJ/mol whether you are going from 10 \u00b5M to 1 \u00b5M or from 10 pM to 1 pM. For scale, one hydrogen bond in water is worth a few kJ/mol. Affinity is <i>cheap</i> in energy terms, which is why evolution and protein engineers can keep grinding out ten-fold steps.',
+  'Second, splitting \u0394G\u00b0 into \u0394H\u00b0 \u2212 T\u0394S\u00b0 tells you <i>how</i> a binder works, and that is a real design question. Enthalpy comes from hydrogen bonds and salt bridges across the interface. Entropy is mostly about water: burying a hydrophobic patch releases ordered water molecules and helps, while freezing out flexible loops costs. Two binders with the same K<sub>d</sub> can be built completely differently, and they will behave differently when you change the temperature or the buffer \u2014 as the protein A step does, every single cycle.',
+ ],
+ widget:{
+  title:'Affinity on an energy scale', hint:'every factor of ten is the same step',
+  sliders:[
+   {id:'logKd', label:'K\u2092, as a power of ten (nM)', min:-2, max:4, step:0.05, init:0, unit:'log\u2081\u2080 nM'},
+   {id:'Tc', label:'Temperature', min:4, max:40, step:1, init:25, unit:'\u00b0C'},
+  ],
+  plot:{x:{label:'log\u2081\u2080 K\u2092 in nM'}, y:{label:'\u0394G\u00b0, kJ/mol'}},
+  compute:v=>{
+   const T=v.Tc+273.15;
+   const pts=[]; for(let i=0;i<=160;i++){ const lg=-2+6*i/160; pts.push([lg, dGbind(Math.pow(10,lg)*1e-9, T)]); }
+   const Kd=Math.pow(10,v.logKd), dG=dGbind(Kd*1e-9, T);
+   const lo=dGbind(1e-2*1e-9,T), hi=dGbind(1e4*1e-9,T);
+   return {
+    series:[{pts, cls:'s-main', label:'\u0394G\u00b0'}],
+    xMin:-2, xMax:4, yMin:Math.floor(lo)-2, yMax:Math.ceil(hi)+2, marker:[v.logKd, dG],
+    tiles:[
+     {k:'K\u2092', v:fmt(Kd,3), u:'nM', hero:true, d:Kd<1?'tight \u2014 therapeutic antibody territory':'moderate'},
+     {k:'\u0394G\u00b0 of binding', v:fmt(dG), u:'kJ/mol', d:'at '+fmt(v.Tc)+' \u00b0C'},
+     {k:'RT here', v:fmt(R_KJ*T,3), u:'kJ/mol', d:'the natural energy scale at this temperature'},
+     {k:'Worth of a tenfold gain', v:fmt(R_KJ*T*Math.log(10)), u:'kJ/mol', d:'the same at every affinity \u2014 that is what the logarithm means'},
+    ]};
+  }},
+ concepts:['x3-dg','x3-dir']},
+
+{id:'x4', track:'xc', classes:['CHM2210'], title:'CHM 2210: pK\u2090 you can actually use', needs:['c2'],
+ one:'Organic chemistry\u2019s pK\u2090 table is the lookup table for everything a protein does in a column.',
+ recall:'Before you read: you drop a buffer from pH 7.4 to pH 3.5. Which amino acid side chain changes its charge most over that range, and why that one?',
+ idea:[
+  'In organic chemistry a pK<sub>a</sub> is a property of a functional group: carboxylic acids around 4\u20135, ammonium ions around 9\u201311, phenols around 10, thiols around 8\u201310. Those same groups, hanging off amino acid side chains, are what give a protein its charge.',
+  'The table worth knowing by heart (free amino acid values): <b>Asp 3.65</b> and <b>Glu 4.25</b> (carboxylic acids), <b>His 6.0</b> (imidazole), <b>Cys 8.18</b> (thiol), <b>Tyr 10.07</b> (phenol), <b>Lys 10.53</b> (ammonium), <b>Arg 12.48</b> (guanidinium, the strongest base of the lot). The chain ends add a \u2013COOH near 3.1 and an \u2013NH<sub>3</sub><sup>+</sup> near 8.0.',
+  'The rule is short: an <b>acid is charged above its pK<sub>a</sub></b>, a <b>base is charged below its pK<sub>a</sub></b>, and two pH units past the pK<sub>a</sub> the matter is settled either way.',
+  'Run that over the pH range this plant actually uses and one group stands out. Going from pH 7.4 down to 3.5 leaves Lys and Arg protonated the whole way (their pK<sub>a</sub> are far above), and only partly reverses Asp and Glu. <b>Histidine is the only common side chain whose pK<sub>a</sub> lies inside the range</b>, so it is the one that flips \u2014 from a few percent protonated to essentially all of it. That is exactly why the protein A elution works at pH 3.5, and why the capture page highlights the histidines at the Fc interface.',
+  'One honest caveat your professor will make too: these are free-amino-acid values. Inside a folded protein, a buried or charge-paired group can shift by a pH unit or more \u2014 which is why real elution pH is something you measure, not something you calculate.',
+ ],
+ widget:{
+  title:'Charge on each side chain at a given pH', hint:'drop the pH to 3.5 and see which one moves',
+  sliders:[
+   {id:'pH', label:'pH of the buffer', min:1, max:13, step:0.1, init:7.4, unit:''},
+  ],
+  compute:v=>{
+   const order=['Asp','Glu','His','Cys','Tyr','Lys','Arg'];
+   return {tiles: order.map(g=>{
+     const G=GROUPS[g], q = G.acid ? -deprotonated(v.pH,G.pKa) : protonated(v.pH,G.pKa);
+     return {k:g+' (pK\u2090 '+fmt(G.pKa)+')', v:(q>0?'+':'')+fmt(q,2), u:'charge',
+       d:Math.abs(q)>0.9?'fully '+(q>0?'positive':'negative'):Math.abs(q)<0.1?'neutral here':'part way \u2014 pH is near its pK\u2090'};
+   })};
+  }},
+ concepts:['x4-charge','x4-rule']},
 ];
 
 /* lookups */
@@ -1509,6 +2210,31 @@ function stats(state){
     days: state.days.length,
   };
 }
+/* ---- per class (Preston's spring schedule) ---- */
+/* the lesson units tagged with a class, in ladder order */
+function classUnits(classId){ return UNITS.filter(u=>u.kind!=='review' && (u.classes||[]).indexOf(classId)>=0); }
+/* every concept those lessons teach, with no repeats */
+function classConcepts(classId){
+  const seen={}, out=[];
+  classUnits(classId).forEach(u=>unitConcepts(u.id).forEach(c=>{ if(!seen[c]){ seen[c]=1; out.push(c); } }));
+  return out;
+}
+function classStats(state, classId, now){
+  now = now || Date.now();
+  const cs = classConcepts(classId), us = classUnits(classId);
+  const mastered = cs.filter(c=>boxOf(state,c)>=MASTERED_BOX).length;
+  return {
+    id: classId,
+    units: us.length,
+    unitsDone: us.filter(u=>unitDone(state,u.id)).length,
+    concepts: cs.length,
+    mastered,
+    pct: cs.length ? Math.round(100*mastered/cs.length) : 0,
+    due: cs.filter(c=>{ const b=state.boxes[c]; return b && b.box>=MASTERED_BOX && b.due<=now; }).length,
+    open: us.some(u=>unitUnlocked(state,u.id)),
+  };
+}
+
 /* the unit the ladder should open on: first due, else first not done, else the last */
 function suggestUnit(state, now){
   for(const u of UNITS) if(unitStatus(state,u.id,now)==='due') return u.id;
@@ -1521,6 +2247,7 @@ function suggestUnit(state, now){
 
 globalThis.LRN = {
   MW_IGG, AVOGADRO, SOURCES, REF, F, TRACKS, UNITS, CONCEPTS, UNIT_BY_ID, CONCEPT_BY_ID,
+  CLASSES, CLASS_BY_ID, GROUPS, R_KJ, classUnits, classConcepts, classStats,
   BOX_DAYS, MASTERED_BOX, SOLID_BOX, DAY, REVIEW_PASS, reviewPassed, passReview,
   rng, rnd, pickOne, shuffle, fmt, sliderVals,
   make, grade, unitConcepts,
@@ -1528,7 +2255,9 @@ globalThis.LRN = {
   unitStatus, dueConcepts, pickQuiz, stats, suggestUnit,
   langmuir, occupancy, mgmlToNM, nmToMgml, ldfK, shockCV, dbcFromCV, residenceTime,
   monodMu, doublingTime, muFromTd, our, otr, cellCeiling, titerFromQp, cellsFromGlucose,
-  moleculesPerSec, protonated,
+  moleculesPerSec, protonated, deprotonated, netCharge, pI,
+  mmRate, mmVmax, catEfficiency, kElim, halfLifeFromK, pkConc, clearance,
+  eulerGrowth, exactGrowth, relError, fickFlux, diffusionTime, dGbind, kdFromDG,
 };
 })();
 </script>
@@ -1543,7 +2272,7 @@ globalThis.LRN = {
     </svg>
     <div>
       <div class="title-row"><h1>Learn</h1><span class="by">Bioprocess Explorer &middot; guided course</span></div>
-      <div class="sub">17 units &middot; questions generated fresh each time &middot; spaced review</div>
+      <div class="sub">27 units across your five spring classes &middot; questions generated fresh each time &middot; spaced review</div>
     </div>
   </div>
   <div class="h-spacer"></div>
@@ -1576,6 +2305,12 @@ globalThis.LRN = {
     </div>
 
     <div class="card">
+      <div class="card-h"><h2>My classes</h2><div class="right">spring</div></div>
+      <div class="classlist" id="classlist"></div>
+      <div class="empty" style="padding-top:0">What each class covers is taken from UF&rsquo;s catalog and syllabi &mdash; see <b>Where the numbers come from</b> below. A lesson can feed more than one class.</div>
+    </div>
+
+    <div class="card">
       <div class="card-h"><h2>Course</h2><div class="right" id="ladder-note"></div></div>
       <div class="ladder" id="ladder"></div>
     </div>
@@ -1596,6 +2331,7 @@ globalThis.LRN = {
         <div class="kicker" id="s-kicker">&nbsp;</div>
         <h2 id="s-title">&nbsp;</h2>
         <div class="one-line" id="s-one">&nbsp;</div>
+        <div class="chips" id="s-classes"></div>
       </div>
       <div class="phases" id="phases">
         <button class="phase on" data-phase="learn">Learn</button>
@@ -1612,7 +2348,7 @@ globalThis.LRN = {
         <div class="body">
           <p>Each lesson has three parts. <b>Learn</b> is a short read with a live model to push around. <b>Practice</b> asks you the lesson&rsquo;s own questions until you have each idea right twice in a row &mdash; miss one and it goes back in the queue straight away. <b>Test me</b> gives you a scored run over whatever scope you pick, with no second chances.</p>
           <p>Every question is <b>built from scratch each time</b> with new numbers, so there is nothing to memorise. The same concept can show up as a calculation, a multiple choice or a &ldquo;which way does this move&rdquo; question.</p>
-          <p>Getting something right pushes its next review further out: <span class="mono">1 day &rarr; 3 &rarr; 7 &rarr; 16 &rarr; 40</span>. Getting it wrong sends it back to the start. Anything that has come round again shows up under <b>Due for review</b>, and the three <b>review checkpoints</b> mix earlier lessons together on purpose &mdash; jumbled practice feels harder and sticks better than drilling one topic at a time.</p>
+          <p>Getting something right pushes its next review further out: <span class="mono">1 day &rarr; 3 &rarr; 7 &rarr; 16 &rarr; 40</span>. Getting it wrong sends it back to the start. Anything that has come round again shows up under <b>Due for review</b>, and the four <b>review checkpoints</b> mix earlier lessons together on purpose &mdash; jumbled practice feels harder and sticks better than drilling one topic at a time.</p>
           <p>A lesson unlocks when the one before it is cleared. The ladder shows where you are: a hollow ring is unseen, a tick is cleared, a filled ring is solid, and an amber ring means it is due for review.</p>
           <p>Progress is saved in this browser only, under the key <span class="mono">bpx-learn-v1</span>. It is not sent anywhere, and clearing your browser data clears it.</p>
         </div>
@@ -1766,6 +2502,10 @@ function renderStage(){
   $('s-kicker').textContent = isRev ? 'Review checkpoint' : (L.TRACKS[u.track].name+' \u00b7 lesson '+(idx+1));
   $('s-title').textContent = u.title;
   $('s-one').textContent = u.one;
+  $('s-classes').innerHTML = (u.classes||[]).map(cid=>{
+    const cl = L.CLASS_BY_ID[cid];
+    return cl ? '<span class="chip" title="'+esc(cl.name+' \u2014 '+cl.covers)+'">'+esc(cl.code)+'</span>' : '';
+  }).join('');
   document.querySelectorAll('#phases .phase').forEach(b=>{
     b.classList.toggle('on', b.dataset.phase===view.phase);
     b.disabled = isRev && b.dataset.phase==='learn';
@@ -1828,7 +2568,8 @@ function niceTicks(lo, hi, n){
 }
 function plotSVG(cfg, o){
   const W=520, H=250, Lm=52, R=14, T=12, B=38;
-  const x0 = o.xMin!==undefined ? o.xMin : 0, x1 = o.xMax, y0 = 0, y1 = o.yMax;
+  const x0 = o.xMin!==undefined ? o.xMin : 0, x1 = o.xMax;
+  const y0 = o.yMin!==undefined ? o.yMin : 0, y1 = o.yMax;
   const sx = x=>Lm+(x-x0)/(x1-x0)*(W-Lm-R), sy = y=>H-B-(y-y0)/(y1-y0)*(H-T-B);
   let s = '<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(cfg.y.label+' against '+cfg.x.label)+'">';
   niceTicks(y0,y1,5).forEach(t=>{ s+='<line class="gl" x1="'+Lm+'" x2="'+(W-R)+'" y1="'+sy(t)+'" y2="'+sy(t)+'"/><text class="tk" x="'+(Lm-6)+'" y="'+(sy(t)+3.5)+'" text-anchor="end">'+L.fmt(t)+'</text>'; });
@@ -1871,6 +2612,13 @@ function startTest(scope){
   let cs, n, label;
   if(scope==='due'){ cs = L.dueConcepts(state).map(d=>d.id); n = Math.min(12, cs.length); label='Everything due for review'; }
   else if(scope==='unit'){ cs = L.unitConcepts(u.id); n = Math.max(5, cs.length*2); label='This lesson'; }
+  else if(scope.indexOf('class:')===0){
+    const cid = scope.slice(6), cl = L.CLASS_BY_ID[cid];
+    const seen = {};
+    cs = [];
+    L.classUnits(cid).filter(x=>L.unitUnlocked(state,x.id)).forEach(x=>L.unitConcepts(x.id).forEach(c=>{ if(!seen[c]){ seen[c]=1; cs.push(c); } }));
+    n = Math.min(15, Math.max(6, cs.length)); label = cl ? cl.code : cid;
+  }
   else { cs = L.UNITS.filter(x=>x.kind!=='review' && L.unitUnlocked(state,x.id)).flatMap(x=>L.unitConcepts(x.id)); n = Math.min(15, Math.max(6, cs.length)); label='Everything unlocked so far'; }
   if(!cs.length) return;
   let q = L.pickQuiz(state, {concepts:cs, n, seed:seedNext()});
@@ -1888,6 +2636,12 @@ function renderTestPicker(u){
     '<button class="choice" data-scope="unit"><span class="key">1</span><span><b>This lesson</b><br><span style="color:var(--muted);font-size:13px">'+esc(u.title)+' \u2014 '+Math.max(5,L.unitConcepts(u.id).length*2)+' questions</span></span></button>'+
     '<button class="choice" data-scope="all"><span class="key">2</span><span><b>Everything unlocked so far</b><br><span style="color:var(--muted);font-size:13px">'+nUnl+' lessons, mixed together</span></span></button>'+
     '<button class="choice" data-scope="due"'+(nDue?'':' disabled')+'><span class="key">3</span><span><b>Only what is due for review</b><br><span style="color:var(--muted);font-size:13px">'+(nDue?nDue+' ideas waiting':'nothing due right now')+'</span></span></button>'+
+    (u.classes||[]).map((cid,i)=>{
+      const cl = L.CLASS_BY_ID[cid]; if(!cl) return '';
+      const cst = L.classStats(state, cid);
+      return '<button class="choice" data-scope="class:'+cid+'"><span class="key">'+(4+i)+'</span><span><b>Everything for '+esc(cl.code)+'</b><br>'+
+        '<span style="color:var(--muted);font-size:13px">'+esc(cl.name)+' \u2014 '+cst.unitsDone+' of '+cst.units+' lessons cleared</span></span></button>';
+    }).join('')+
     '</div></div>';
   $('stage-body').querySelectorAll('.choice').forEach(b=>b.addEventListener('click', ()=>startTest(b.dataset.scope)));
 }
@@ -2013,12 +2767,39 @@ function renderSources(){
     ['Pore diffusivity, D<sub>e</sub>', '2.52 \u00d7 10\u207b\u2078 cm\u00b2/s', 'fit'],
     ['Histidine pK<sub>a</sub>', 'about 6.0', 'his'],
     ['IgG molecular weight', '150 kDa', 'assume'],
+    ['Side-chain and terminal pK<sub>a</sub>', 'Asp 3.65 \u2026 Arg 12.48', 'pka'],
+    ['IgG1 terminal half-life', L.REF.tHalfIgG+' days (18\u201321)', 'ryman'],
+    ['Antibody V<sub>d</sub> at steady state', L.REF.VssIgG+' L (8\u201320)', 'ryman'],
+    ['Antibody clearance', '0.2\u20130.5 L/day', 'ryman'],
+    ['Median enzyme k<sub>cat</sub>, K<sub>m</sub>', 'about '+L.REF.kcatMed+' s\u207b\u00b9, '+L.REF.KmMed+' \u00b5M', 'barEven'],
+    ['Temperature for \u0394G\u00b0', '25 \u00b0C (298.15 K)', 'assume'],
   ];
   $('reftable').innerHTML = rows.map(r=>'<tr><td>'+r[0]+(r[2]==='fit'?'<div class="d" style="font-size:11.5px;color:var(--muted)">fitted on the capture page to the 6 min DBC</div>':'')+'</td><td class="num">'+r[1]+'</td><td>'+(r[2]==='fit'?tag('fit'):tag(r[2]))+'</td></tr>').join('');
   $('refs').innerHTML = Object.entries(L.SOURCES).filter(([k])=>k!=='assume').map(([k,s])=>'<li>'+esc(s.cite)+(s.url?' <a href="'+esc(s.url)+'" target="_blank" rel="noopener">link</a>':'')+'</li>').join('');
 }
 
-function renderAll(){ renderRail(); renderStage(); }
+function renderClasses(){
+  const now = Date.now();
+  $('classlist').innerHTML = L.CLASSES.map(c=>{
+    const st = L.classStats(state, c.id, now);
+    const sub = !st.open ? 'no lesson open yet'
+      : st.due ? '<b>'+st.due+' idea'+(st.due===1?'':'s')+' due for review</b>'
+      : st.unitsDone+' of '+st.units+' lesson'+(st.units===1?'':'s')+' cleared';
+    return '<button class="crow'+(st.pct===100?' full':'')+'" data-class="'+c.id+'"'+(st.open?'':' disabled')+
+      ' title="Test me on '+esc(c.code)+'">'+
+      '<span class="ct"><span class="code">'+esc(c.code)+'</span><span class="nm">'+esc(c.name)+'</span>'+
+      '<span class="pc">'+st.pct+'%</span></span>'+
+      '<span class="track2"><i style="width:'+st.pct+'%"></i></span>'+
+      '<span class="sub2">'+sub+'</span></button>';
+  }).join('');
+  $('classlist').querySelectorAll('.crow').forEach(b=>b.addEventListener('click', ()=>{
+    if(b.disabled) return;
+    startTest('class:'+b.dataset.class);
+    $('stage').scrollIntoView({behavior:'smooth', block:'start'});
+  }));
+}
+
+function renderAll(){ renderRail(); renderClasses(); renderStage(); }
 /* read-only handle for browser tests */
 globalThis.LRN_UI = {current:()=>current, view:()=>view};
 renderSources();

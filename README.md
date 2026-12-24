@@ -8,7 +8,7 @@ An interactive, clickable antibody plant. Each step shows a **live engineering m
 |---|---|---|---|---|
 | 1 | `bioreactor.html` | CHO batch culture: Monod growth, glucose, dissolved O₂ (k<sub>L</sub>a), antibody (Luedeking–Piret) | IgG1 made in CHO cells (PDB [1HZH](https://www.rcsb.org/structure/1HZH)) | 70 |
 | 3 | `protein-a-capture.html` | Langmuir isotherm + lumped kinetic breakthrough column | Fc + protein A (PDB [1FC2](https://www.rcsb.org/structure/1FC2)) | 55 |
-| Course | `learn.html` | Guided lessons, practice and spaced review over steps 1 and 3 | none (links to the two pages above) | 262 |
+| Course | `learn.html` | Guided lessons, practice and spaced review, tagged by UF class | none (links to the two pages above) | 449 |
 
 The pages link through the plant strip at the top. The Bioreactor's **Load into Protein A capture** button carries the harvest titer to step 3 as its feed concentration.
 
@@ -16,7 +16,8 @@ The pages link through the plant strip at the top. The Bioreactor's **Load into 
 
 Start here if the model pages feel like a lot at once. It teaches the ideas behind both pages one at a time, then keeps checking that they stuck.
 
-- **17 units**: 5 bioreactor lessons, 9 protein A lessons, and 3 review checkpoints that mix earlier lessons together. Each lesson builds on the one before it and unlocks when that one is cleared.
+- **27 units**: 5 biologics lessons (ECH 4744), 5 bioreactor lessons, 9 protein A lessons, 4 bridge lessons to Preston's other spring classes, and 4 review checkpoints that mix earlier lessons together. Each lesson builds on the one before it and unlocks when that one is cleared.
+- **Tagged by class.** Every lesson carries the UF classes it feeds (ECH 4744, ECH 3264, COT 3502, ECH 3101, CHM 2210). The **My classes** panel shows progress per class and will test you on one class at a time. What each class covers comes from UF's catalog and published syllabi, cited in the page.
 - **Each lesson has three parts.** *Learn*: a "predict first" question, a short read, and a small live model to push around. *Practice*: the lesson's questions until each idea is right twice in a row; a miss comes back a few questions later with new numbers. *Test me*: a scored run over this lesson, everything unlocked, or only what is due.
 - **Questions are generated fresh every time** (calculations, multiple choice, and "which way does this move"), so there is nothing to memorise.
 - **Spaced review**: a right answer pushes that idea's next review out to 1, 3, 7, 16, then 40 days; a miss sends it back to the start. Due ideas are listed on the left.
